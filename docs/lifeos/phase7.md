@@ -45,4 +45,10 @@ services:
         read_only: true
 ```
 
-Run `docker compose -f compose.yaml -f compose.voice.yaml --profile telegram up --build -d telegram`. The provider loads local files on CPU with int8 computation. The process handles one voice message at a time, with a 2 MiB download cap, 90 seconds of decoded audio, a 25-second download deadline, and a 90-second transcription deadline. The temporary audio lives in the bot's `/tmp` memory mount and is removed after processing. Transcripts use the assistant text path. [faster-whisper documentation](https://github.com/SYSTRAN/faster-whisper)
+Run `docker compose -f compose.yaml -f compose.voice.yaml --profile telegram up --build -d telegram`. The default image uses CPU int8 with two threads. The process handles one voice message at a time, with a 2 MiB download cap, 90 seconds of decoded audio, a 25-second download deadline, and a 90-second transcription deadline. The temporary audio lives in the bot's `/tmp` memory mount and is removed after processing. Transcripts use the assistant text path. [faster-whisper documentation](https://github.com/SYSTRAN/faster-whisper)
+
+### Optional CUDA mode
+
+Use the same model mount and project. On a host with a compatible NVIDIA driver, GPU access in Docker and Compose support for `gpus`, append `-f compose.cuda.yaml` after the voice override. With the Windows launcher, append the path to `compose.cuda.yaml` to the existing `-OverrideFile` array for Validate, Start and Status. Rebuild on every mode change. Keep a single poller for the token.
+
+The overlay enables Whisper, adds the CUDA 12 cuBLAS runtime to the Telegram image only and sets `TELEGRAM_STT_DEVICE=cuda`. It requests int8 using the same weights and decoding settings. Verify actual device support with a voice request. A GPU error leaves manual commands available and reports speech as unavailable. To return to CPU, remove the CUDA override and rebuild with the original voice settings. CPU needs no NVIDIA runtime.
