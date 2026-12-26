@@ -42,7 +42,7 @@ The first B text run showed slower short previews, predominantly outside measure
 
 A separate 16-clip synthetic corpus ran in both dialogue orders, keeping follow-ups together. All 32 outputs after VoiceProcessor trimming matched the original CPU output byte for byte on both B and C. Each reusable model loaded once across 32 clips. The original loaded 32 times. Raw word edit distance was identical at 32 edits over 204 reference words for each mode, including numeral formatting. Scoring lowercased text, folded ё to е and tokenized words without punctuation.
 
-With spoken numbers normalized, 12/16 distinct clips matched the entire normalized reference. Required phrase markers matched in 14/16. Both similar task names, the unqualified ambiguous hour, relative day correction, missing-title request and rename markers were retained. Two short utterances missed their exact markers in every mode, an evening follow-up and cancellation. These are existing recognition limitations. No routing exceptions were added. The checks establish parity on these files only. Live owner speech remains unverified.
+With spoken numbers normalized, 12/16 distinct clips matched the entire normalized reference. Required phrase markers matched in 14/16. Both similar task names, the unqualified ambiguous hour, relative day correction, missing-title request and rename markers were retained. The marker checks covered 10/10 titles, 10/10 days, 10/11 time phrases and 3/3 correction cues (day, rename and hour). These categories overlap. Two short utterances missed their exact markers in every mode, an evening follow-up and cancellation. These are existing recognition limitations. No routing exceptions were added. The checks establish parity on these files only. Live owner speech remains unverified.
 
 ## Resource cost
 
@@ -58,3 +58,26 @@ The separate 32-clip run sampled cgroup memory after each request and after 60 s
 - A simulated Telegram replay against the isolated HTTP API and PostgreSQL covered timeout, typing cleanup, manual listing, clarification, text answer, cancellation, stale buttons, restart, duplicate updates and exactly one confirmed task. Captured logs passed synthetic marker and disposable token checks.
 
 The owner test is separate. No live acceptance, pilot completion or authorization for 8.5b is implied.
+
+## Additional timing details
+
+Docker Desktop exposed 12 logical CPUs and 11.61 GiB RAM on a Xeon E5-1650 v4 host. No tighter per-container limits were set on the benchmark bot. GPU measurements used the optional overlay settings. For each stage the two pairs are first and repeat median/p95 in milliseconds, with the same sample sizes as above. Download and send measure simulated transport. A dash means no stage ran.
+
+| Series | Group | Queue | Download | Decode | API | Render | Send |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | voice-short | 0.05/0.06 · 0.06/0.08 | 0.15/0.32 · 0.17/0.26 | 30.81/31.62 · 37.52/88.60 | 191.31/259.88 · 58.35/130.27 | 0.35/0.66 · 0.16/0.63 | 0.09/0.11 · 0.07/0.17 |
+| A | voice-long | 0.05/0.07 · 0.06/0.10 | 0.17/0.22 · 0.21/0.30 | 47.58/68.48 · 73.38/99.25 | 141.94/253.79 · 64.64/125.62 | 0.44/0.59 · 0.19/0.43 | 0.10/0.12 · 0.06/0.11 |
+| A | text-short | 0.05/0.07 · 0.04/0.06 | — | — | 74.05/93.33 · 13.36/19.89 | 0.32/0.39 · 0.22/0.30 | 0.12/0.14 · 0.06/0.09 |
+| A | text-long | 0.07/0.11 · 0.05/0.08 | — | — | 123.41/208.10 · 52.53/124.77 | 0.22/0.30 · 0.12/0.22 | 0.06/0.15 · 0.05/0.10 |
+| B | voice-short | 0.06/0.07 · 0.06/0.12 | 0.26/0.30 · 0.19/0.56 | 183.79/208.55 · 26.61/44.85 | 99.98/122.12 · 47.10/77.02 | 0.20/0.79 · 0.15/0.34 | 0.06/0.13 · 0.07/0.12 |
+| B | voice-long | 0.05/0.08 · 0.06/0.11 | 0.20/0.38 · 0.22/0.37 | 184.81/201.27 · 57.73/114.68 | 104.18/158.16 · 57.34/79.36 | 0.20/0.21 · 0.16/0.26 | 0.06/0.17 · 0.05/0.09 |
+| B | text-short | 0.05/0.07 · 0.05/0.08 | — | — | 85.87/108.72 · 16.23/22.63 | 0.28/0.30 · 0.23/0.40 | 0.09/0.17 · 0.07/0.13 |
+| B | text-long | 0.05/0.13 · 0.06/0.08 | — | — | 124.82/158.90 · 68.72/83.26 | 0.21/0.27 · 0.13/0.22 | 0.07/0.07 · 0.07/0.10 |
+| A2 | voice-short | 0.05/0.06 · 0.05/0.10 | 0.13/0.16 · 0.12/0.22 | 29.89/48.03 · 27.24/44.59 | 132.14/205.35 · 57.89/86.73 | 0.29/0.36 · 0.13/0.25 | 0.08/0.11 · 0.06/0.11 |
+| A2 | voice-long | 0.06/0.07 · 0.06/0.10 | 0.22/0.25 · 0.17/0.40 | 61.19/72.63 · 59.08/72.41 | 134.54/180.99 · 54.50/89.59 | 0.23/1.52 · 0.18/0.41 | 0.07/0.11 · 0.07/0.12 |
+| A2 | text-short | 0.05/0.06 · 0.05/0.08 | — | — | 82.87/94.21 · 19.41/23.78 | 0.42/0.53 · 0.24/0.36 | 0.10/0.14 · 0.08/0.12 |
+| A2 | text-long | 0.05/0.06 · 0.04/0.07 | — | — | 124.89/129.60 · 51.38/69.70 | 0.19/0.32 · 0.12/0.24 | 0.10/0.21 · 0.06/0.12 |
+| C | voice-short | 0.05/0.08 · 0.04/0.10 | 0.17/0.24 · 0.13/0.33 | 174.07/235.04 · 27.60/55.23 | 154.58/206.77 · 45.71/55.39 | 0.28/0.49 · 0.13/0.21 | 0.08/0.12 · 0.05/0.08 |
+| C | voice-long | 0.05/0.08 · 0.05/0.08 | 0.22/0.27 · 0.23/0.42 | 192.29/204.52 · 60.68/91.38 | 152.78/215.41 · 51.98/122.86 | 0.34/0.71 · 0.16/0.27 | 0.08/0.71 · 0.05/0.08 |
+| C | text-short | 0.05/0.07 · 0.05/0.08 | — | — | 81.49/101.23 · 15.89/24.23 | 0.26/0.31 · 0.24/0.31 | 0.08/0.10 · 0.08/0.13 |
+| C | text-long | 0.08/0.09 · 0.05/0.07 | — | — | 123.24/149.10 · 62.27/138.94 | 0.22/0.23 · 0.16/0.22 | 0.07/0.11 · 0.07/0.11 |
