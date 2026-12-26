@@ -1,8 +1,10 @@
+from array import array
 import asyncio
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from app import latency
 from app.telegram import whisper
@@ -10,32 +12,90 @@ from app.telegram.voice import VoiceError, VoiceInput, VoiceProcessor
 
 
 class VoiceTests(unittest.IsolatedAsyncioTestCase):
-    def test_lazy_inference_includes_iteration(self):
+    def test_model_reused_per_recognizer(self):
         now = 0
+        morning, evening = array('f', [0.1]), array('f', [0.2])
 
-        def decode(*args):
+        def decode(path, max_seconds):
             nonlocal now
             now += 2
-            return []
+            return {Path('a'): morning, Path('b'): evening}[path]
 
-        def segments():
+        def segments(text):
             nonlocal now
+            yield SimpleNamespace(text=text[:1])
             now += 13
-            yield SimpleNamespace(text='проверка')
+            yield SimpleNamespace(text=text[1:])
 
-        def model(*args, **kwargs):
+        transcribe = Mock(side_effect=[(segments('утро'), None), (segments('вечер'), None)])
+
+        def load(*args, **kwargs):
             nonlocal now
             now += 5
-            return SimpleNamespace(transcribe=lambda *args, **kw: (segments(), None))
+            return SimpleNamespace(transcribe=transcribe)
 
+        model = Mock(side_effect=load)
         with patch.dict('sys.modules', faster_whisper=SimpleNamespace(WhisperModel=model)), \
                 patch.object(whisper, '_decode', side_effect=decode), \
-                patch.object(latency, 'monotonic_ns', side_effect=lambda: now * 1_000_000), \
-                latency.capture(0) as timing:
-            text = whisper._transcribe(Path('.'), Path('test'), 90)
-        row = timing.summary(20_000_000)
-        self.assertEqual((row['decode_ms'], row['load_ms'], row['infer_ms']), (2, 5, 13))
-        self.assertEqual(text, 'проверка')
+                patch.object(latency, 'monotonic_ns', side_effect=lambda: now):
+            recognizer = whisper._Recognizer(Path('.'))
+            with latency.capture(0) as first_timing:
+                first = recognizer.transcribe(Path('a'), 90)
+            with latency.capture(now) as second_timing:
+                second = recognizer.transcribe(Path('b'), 90)
+        self.assertEqual((first, second), ('утро', 'вечер'))
+        model.assert_called_once_with('.', device='cpu', compute_type='int8', cpu_threads=2, local_files_only=True)
+        options = dict(language='ru', beam_size=1, without_timestamps=True, vad_filter=True)
+        self.assertEqual(transcribe.call_args_list, [call(morning, **options), call(evening, **options)])
+        self.assertEqual(first_timing.counts, dict(decode=1, load=1, infer=1))
+        self.assertEqual(first_timing.totals, dict(decode=2, load=5, infer=13))
+        self.assertEqual(second_timing.counts, dict(decode=1, infer=1))
+        self.assertEqual(second_timing.totals, dict(decode=2, infer=13))
+
+    def test_invalid_audio_does_not_load_model(self):
+        model = Mock()
+        with patch.dict('sys.modules', faster_whisper=SimpleNamespace(WhisperModel=model)), \
+                patch.object(whisper, '_decode', side_effect=VoiceError('empty')):
+            recognizer = whisper._Recognizer(Path('.'))
+            with self.assertRaisesRegex(VoiceError, '^empty$'):
+                recognizer.transcribe(Path('a'), 90)
+        model.assert_not_called()
+
+    def test_failed_load_not_cached(self):
+        loaded = SimpleNamespace(transcribe=lambda *args, **kw: ([SimpleNamespace(text='ok')], None))
+        model = Mock(side_effect=[RuntimeError(), loaded])
+        with patch.dict('sys.modules', faster_whisper=SimpleNamespace(WhisperModel=model)), \
+                patch.object(whisper, '_decode', return_value=[0.1]):
+            recognizer = whisper._Recognizer(Path('.'))
+            with self.assertRaises(RuntimeError):
+                recognizer.transcribe(Path('a'), 90)
+            self.assertEqual(recognizer.transcribe(Path('b'), 90), 'ok')
+        self.assertEqual(model.call_count, 2)
+
+    def test_child_device_selection_does_not_fall_back(self):
+        for env, expected in (({}, 'cpu'), ({'TELEGRAM_STT_DEVICE': 'cpu'}, 'cpu'),
+                              ({'TELEGRAM_STT_DEVICE': 'cuda'}, 'cuda'), ({'TELEGRAM_STT_DEVICE': 'auto'}, None)):
+            model = Mock()
+            model.return_value.transcribe.return_value = ([SimpleNamespace(text='ok')], None)
+            if expected == 'cuda':
+                model.side_effect = RuntimeError()
+            output = BytesIO()
+            with self.subTest(env=env), patch.dict('os.environ', env, clear=True), \
+                    patch.dict('sys.modules', faster_whisper=SimpleNamespace(WhisperModel=model)), \
+                    patch.object(whisper, '_decode', return_value=[0.1]), \
+                    patch('sys.argv', ['worker', '.', 'a', '90']), patch('sys.stdout', buffer=output):
+                status = whisper.main()
+                if expected == 'cpu':
+                    self.assertEqual(status, 0)
+                    self.assertEqual(whisper._read_result(output.getvalue()), 'ok')
+                else:
+                    self.assertEqual(status, 1)
+                    self.assertEqual(output.getvalue(), b'')
+                if expected:
+                    model.assert_called_once_with('.', device=expected, compute_type='int8',
+                                                  cpu_threads=2, local_files_only=True)
+                else:
+                    model.assert_not_called()
 
     def test_corrupt_worker_output_is_private(self):
         with latency.capture(0) as timing:

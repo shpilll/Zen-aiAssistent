@@ -82,23 +82,32 @@ def _decode(path: Path, max_seconds: int):
     return np.concatenate(chunks).astype(np.float32) / 32_768.0
 
 
-def _transcribe(model_path: Path, audio_path: Path, max_seconds: int) -> str:
-    from faster_whisper import WhisperModel
+class _Recognizer:
+    def __init__(self, model_path: Path, *, device: str = 'cpu'):
+        if device not in ('cpu', 'cuda') or not model_path.is_dir():
+            raise VoiceError('unavailable')
+        self.model_path = model_path
+        self.device = device
+        self.model = None
 
-    if not model_path.is_dir():
-        raise VoiceError('unavailable')
-    with latency.span('decode'):
-        samples = _decode(audio_path, max_seconds)
-    with latency.span('load'):
-        model = WhisperModel(str(model_path), device='cpu', compute_type='int8', cpu_threads=2, local_files_only=True)
-    with latency.span('infer'):
-        segments, _ = model.transcribe(samples, language='ru', beam_size=1, without_timestamps=True, vad_filter=True)
-        text = ''
-        for segment in segments:
-            text += segment.text
-            if len(text) > MAX_TRANSCRIPT:
-                raise VoiceError('limit')
-    return text
+    def transcribe(self, audio_path: Path, max_seconds: int) -> str:
+        with latency.span('decode'):
+            samples = _decode(audio_path, max_seconds)
+        if self.model is None:
+            from faster_whisper import WhisperModel
+
+            with latency.span('load'):
+                self.model = WhisperModel(str(self.model_path), device=self.device, compute_type='int8',
+                                          cpu_threads=2, local_files_only=True)
+        with latency.span('infer'):
+            segments, _ = self.model.transcribe(samples, language='ru', beam_size=1,
+                                                without_timestamps=True, vad_filter=True)
+            text = ''
+            for segment in segments:
+                text += segment.text
+                if len(text) > MAX_TRANSCRIPT:
+                    raise VoiceError('limit')
+        return text
 
 
 def main() -> int:
@@ -108,7 +117,8 @@ def main() -> int:
         if not 1 <= seconds <= MAX_SECONDS:
             return 2
         with latency.capture(latency.monotonic_ns()) as timing:
-            result = _transcribe(Path(model), Path(audio), seconds)
+            recognizer = _Recognizer(Path(model), device=os.getenv('TELEGRAM_STT_DEVICE', 'cpu'))
+            result = recognizer.transcribe(Path(audio), seconds)
         fields = ','.join(str(timing.totals[key]) for key in ('decode', 'load', 'infer'))
         sys.stdout.buffer.write(f'1,{fields}\n'.encode('ascii'))
         sys.stdout.buffer.write(result.encode('utf-8'))
