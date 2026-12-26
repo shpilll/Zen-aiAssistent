@@ -117,14 +117,17 @@ async def _reap(worker):
         process = await worker
     except Exception:
         return  # Spawn failed before there was a process to reap.
-    process.stdin.close()
+    with suppress(OSError):
+        process.stdin.close()
     if process.returncode is None:
         with suppress(ProcessLookupError):
             process.kill()
     # wait() can block while a full stdout pipe has paused the asyncio transport.
     try:
-        while await process.stdout.read(_RESPONSE_LIMIT):
-            pass
+        # A failed reader re-raises its transport error on every read.
+        with suppress(OSError):
+            while await process.stdout.read(_RESPONSE_LIMIT):
+                pass
     finally:
         await process.wait()
 

@@ -289,6 +289,30 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
                 child.kill.assert_called_once()
                 child.wait.assert_awaited_once()
 
+    async def test_broken_pipe_during_cleanup_preserves_failure_and_recovers(self):
+        for cancel in (False, True):
+            child = child_with()
+            started = asyncio.Event()
+            child.stdin.drain.side_effect = started.set
+            provider = whisper.WhisperProvider(Path('.'))
+            with self.subTest(cancel=cancel), patch('asyncio.create_subprocess_exec',
+                                                   side_effect=[child, child_with(OK)]):
+                task = asyncio.create_task(provider(Path('a'), max_seconds=90))
+                await asyncio.wait_for(started.wait(), 1)
+                if cancel:
+                    task.cancel()
+                child.stdout.set_exception(BrokenPipeError())
+                if cancel:
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                else:
+                    with self.assertRaisesRegex(VoiceError, '^unavailable$'):
+                        await task
+                child.kill.assert_called_once()
+                child.wait.assert_awaited_once()
+                self.assertEqual(await provider(Path('b'), max_seconds=90), 'ok')
+                await provider.aclose()
+
     async def test_shutdown_during_timeout_still_waits(self):
         entered, release = asyncio.Event(), asyncio.Event()
 
