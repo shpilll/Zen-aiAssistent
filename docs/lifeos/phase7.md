@@ -47,6 +47,8 @@ services:
 
 Run `docker compose -f compose.yaml -f compose.voice.yaml --profile telegram up --build -d telegram`. The default image uses CPU int8 with two threads. The process handles one voice message at a time, with a 2 MiB download cap, 90 seconds of decoded audio, a 25-second download deadline, and a 90-second transcription deadline. The temporary audio lives in the bot's `/tmp` memory mount and is removed after processing. Transcripts use the assistant text path. [faster-whisper documentation](https://github.com/SYSTRAN/faster-whisper)
 
+The first valid clip starts a local subprocess and loads the model. Subsequent requests reuse that model until the bot stops or the worker fails. A timeout ends the worker. The next voice request loads a fresh model. No automatic replay occurs. Restart the Telegram service after replacing model files. Allow memory for the resident model even when idle. See [Phase 8.5a measurements](phase8-5a-verification.md).
+
 ### Optional CUDA mode
 
 Use the same model mount and project. On a host with a compatible NVIDIA driver, GPU access in Docker and Compose support for `gpus`, append `-f compose.cuda.yaml` after the voice override. With the Windows launcher, append the path to `compose.cuda.yaml` to the existing `-OverrideFile` array for Validate, Start and Status. Rebuild on every mode change. Keep a single poller for the token.

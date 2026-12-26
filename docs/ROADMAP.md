@@ -14,7 +14,14 @@ LifeOS is a single-owner, backend-first assistant. Each phase has its own accept
 | 7 · Telegram adapter | Owner-only private chat, manual commands, exact confirmations, optional local voice input, and outbox delivery. See the [Telegram setup guide](lifeos/phase7.md). |
 | 8 · Local operations and pilot | Windows Docker Desktop, loopback API and Telegram, checked backups and recovery, and bounded logs. Live acceptance passed for `v1.0.0`. The seven-day owner pilot remains pending and VPS deployment is deferred. See the [local operations guide](lifeos/local-operations.md) and [live acceptance record](lifeos/phase8-verification.md#live-acceptance). |
 | 8.1 · Conversational Telegram | Natural text and voice, temporary clarification, editable confirmation cards, and manual task flows with buttons. The owner voice check precedes the seven-day pilot. See [Phase 8.1 verification](lifeos/phase8-1-verification.md). |
+| 8.2 · Latency diagnostics | Safe timing and typing feedback. See [controlled measurements](lifeos/phase8-2-verification.md#final-verification). |
+| 8.5a · Local speech | Reuse Whisper, compare CPU and optional CUDA on identical inputs and verify recovery. See [verification](lifeos/phase8-5a-verification.md). |
+| 8.5b · Telegram responsiveness | Keep independent commands responsive during slow requests while preserving conversation order, confirmations and idempotency. |
+| 8.5c · Model latency | Reduce redundant calls, compare free models and bound provider delays. |
+| 8.3 · Telegram presentation | Readable messages, compact actions and accurate confirmation cards. |
+| 8.4a · Personalization | Owner-specific tone and presentation settings. |
+| 8.4b · Onboarding and autonomy | First-run setup and scoped autonomy with existing server authorization. |
 | 9 · Controlled research | On-demand or scheduled search with provider budgets, deduplication and explicit memory saves. |
 | 10 · Telegram Mini App | Calendar, tasks and analytics on the authenticated API with Telegram `initData` verification. |
 
-See [PROJECT_STATE.md](../PROJECT_STATE.md) for the current release baseline and [AGENTS.md](../AGENTS.md) for the development workflow in the original repository checkout.
+The approved 8.x order prioritizes performance ahead of presentation and onboarding. Each 8.5 subphase requires a separate plan, measurements and a dev run for owner testing before proceeding. See [PROJECT_STATE.md](../PROJECT_STATE.md) for the current release baseline and [AGENTS.md](../AGENTS.md) for the development workflow in the original repository checkout.
