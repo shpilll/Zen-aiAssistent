@@ -1,6 +1,8 @@
 from array import array
 import asyncio
 from io import BytesIO
+import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -9,6 +11,21 @@ from unittest.mock import AsyncMock, Mock, call, patch
 from app import latency
 from app.telegram import whisper
 from app.telegram.voice import VoiceError, VoiceInput, VoiceProcessor
+
+
+def child_with(*responses):
+    child = Mock(returncode=None, wait=AsyncMock(), stdout=asyncio.StreamReader())
+    child.stdin.drain = AsyncMock()
+    child.kill.side_effect = child.stdout.feed_eof
+    for frame in responses:
+        if frame:
+            child.stdout.feed_data(frame)
+        else:
+            child.stdout.feed_eof()
+    return child
+
+
+OK = b'[1,"ok",1,2,1,3,"ok"]\n'
 
 
 class VoiceTests(unittest.IsolatedAsyncioTestCase):
@@ -83,14 +100,15 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(env=env), patch.dict('os.environ', env, clear=True), \
                     patch.dict('sys.modules', faster_whisper=SimpleNamespace(WhisperModel=model)), \
                     patch.object(whisper, '_decode', return_value=[0.1]), \
-                    patch('sys.argv', ['worker', '.', 'a', '90']), patch('sys.stdout', buffer=output):
+                    patch('sys.argv', ['worker', '.']), patch('sys.stdout', buffer=output), \
+                    patch('sys.stdin', buffer=BytesIO(b'[1,"a",90]\n')):
                 status = whisper.main()
                 if expected == 'cpu':
                     self.assertEqual(status, 0)
                     self.assertEqual(whisper._read_result(output.getvalue()), 'ok')
                 else:
                     self.assertEqual(status, 1)
-                    self.assertEqual(output.getvalue(), b'')
+                    self.assertEqual(json.loads(output.getvalue()), [1, 'unavailable'])
                 if expected:
                     model.assert_called_once_with('.', device=expected, compute_type='int8',
                                                   cpu_threads=2, local_files_only=True)
@@ -102,7 +120,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
             for bad in (b'SECRET_CANARY', b'1,1,1,-1\ntext', b'1,1,2,3\n\xff', b'1,1,2,3\n' + b'x'*4001):
                 with self.assertRaisesRegex(VoiceError, '^unavailable$'):
                     whisper._read_result(bad)
-            self.assertEqual(whisper._read_result(b'1,1000000,2,3\nok'), 'ok')
+            self.assertEqual(whisper._read_result(b'[1,"ok",1000000,2,1,3,"ok"]\n'), 'ok')
         row = timing.summary(1)
         self.assertEqual(row['decode_ms'], 1)
         self.assertNotIn('SECRET_CANARY', str(row))
@@ -197,22 +215,184 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
             finish.set()
             self.assertEqual(await first, 'Привет')
 
-    async def test_whisper_provider_cancels_worker_and_does_not_inherit_bot_credentials(self):
-        from app.telegram.whisper import WhisperProvider
-
-        child = Mock(returncode=None, wait=AsyncMock())
-
-        async def communicate():
-            await asyncio.Event().wait()
-
-        child.communicate = communicate
-        provider = WhisperProvider(Path('local-model'))
-        with patch.dict('os.environ', {'TELEGRAM_BOT_TOKEN': 'synthetic', 'LIFEOS_OWNER_TOKEN': 'synthetic'}), \
-             patch('asyncio.create_subprocess_exec', new_callable=AsyncMock, return_value=child) as launch:
-            with self.assertRaises(TimeoutError):
-                async with asyncio.timeout(0.01):
-                    await provider(Path('input.ogg'), max_seconds=90)
+    async def test_two_requests_one_child(self):
+        child = child_with(OK, '[1,"ok",4,0,0,5,"два\\nтри"]\n'.encode())
+        provider = whisper.WhisperProvider(Path('model'))
+        keys = ('TELEGRAM_BOT_TOKEN', 'LIFEOS_OWNER_TOKEN', 'OPENROUTER_API_KEY', 'POSTGRES_PASSWORD')
+        with patch.dict('os.environ', dict.fromkeys(keys, 'synthetic')), \
+                patch('asyncio.create_subprocess_exec', return_value=child) as spawn:
+            with latency.capture(0) as cold:
+                self.assertEqual(await provider(Path('a'), max_seconds=90), 'ok')
+            with latency.capture(0) as warm:
+                self.assertEqual(await provider(Path('b'), max_seconds=30), 'два\nтри')
+            await provider.aclose()
+            await provider.aclose()
+        spawn.assert_awaited_once()
+        self.assertTrue(set(keys).isdisjoint(spawn.await_args.kwargs['env']))
+        self.assertEqual(spawn.await_args.args[3:], ('model',))
+        self.assertEqual([json.loads(c.args[0]) for c in child.stdin.write.call_args_list],
+                         [[1, 'a', 90], [1, 'b', 30]])
+        self.assertEqual((cold.counts['load'], warm.counts['load']), (1, 0))
+        self.assertEqual(warm.totals['load'], 0)
+        self.assertEqual((cold.counts['decode'], warm.counts['infer']), (1, 1))
         child.kill.assert_called_once()
         child.wait.assert_awaited_once()
-        self.assertNotIn('TELEGRAM_BOT_TOKEN', launch.await_args.kwargs['env'])
-        self.assertNotIn('LIFEOS_OWNER_TOKEN', launch.await_args.kwargs['env'])
+
+    async def test_bad_frame_resets_worker(self):
+        for index, frame in enumerate((
+            b'', OK[:-1], OK.replace(b'1,2', b'\xff'), b'[2,"ok",1,2,1,3,"ok"]\n',
+            b'[1,"ok",1,2,1,3,"ok",0]\n', b'[1,"ok",1,2,true,3,"ok"]\n',
+            b'[1,"ok",1,2,0,3,"ok"]\n', b'[1,"ok",1,2,1,-1,"ok"]\n',
+            b'[1,"ok",1,2,1,1000000000000000000,"ok"]\n', b' ' * 65536 + OK,
+            OK.replace(b'"ok"]', b'"' + b'x' * 4001 + b'"]'), b'[1,"unavailable"]\n',
+        )):
+            with self.subTest(index=index):
+                bad = child_with(frame, b'')
+                provider = whisper.WhisperProvider(Path('.'))
+                with patch('asyncio.create_subprocess_exec', side_effect=[bad, child_with(OK)]) as spawn:
+                    with latency.capture(0) as timing, self.assertRaisesRegex(VoiceError, '^unavailable$'):
+                        await provider(Path('a'), max_seconds=90)
+                    self.assertEqual(timing.counts, {})
+                    bad.wait.assert_awaited_once()
+                    self.assertEqual(spawn.await_count, 1)
+                    self.assertEqual(await provider(Path('b'), max_seconds=90), 'ok')
+                    await provider.aclose()
+
+    async def test_cancel_during_spawn_or_read(self):
+        for stage in ('spawn', 'drain', 'read'):
+            child = child_with()
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def block(*args, **kwargs):
+                entered.set()
+                await release.wait()
+                return child
+
+            if stage == 'drain':
+                child.stdin.drain.side_effect = block
+            elif stage == 'read':
+                child.stdin.drain.side_effect = entered.set
+            provider = whisper.WhisperProvider(Path('.'))
+            with self.subTest(stage=stage), patch('asyncio.create_subprocess_exec', return_value=child,
+                                                 side_effect=block if stage == 'spawn' else None):
+                task = asyncio.create_task(provider(Path('a'), max_seconds=90))
+                try:
+                    await asyncio.wait_for(entered.wait(), 1)
+                    with self.assertRaisesRegex(VoiceError, '^busy$'):
+                        await asyncio.wait_for(provider(Path('b'), max_seconds=90), timeout=1)
+                finally:
+                    task.cancel()
+                    release.set()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                child.stdin.close.assert_called_once()
+                child.kill.assert_called_once()
+                child.wait.assert_awaited_once()
+
+    async def test_shutdown_during_timeout_still_waits(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def reap():
+            entered.set()
+            await release.wait()
+
+        child = child_with()
+        child.wait.side_effect = reap
+        provider = whisper.WhisperProvider(Path('.'))
+        with patch('asyncio.create_subprocess_exec', return_value=child):
+            started = asyncio.Event()
+            child.stdin.drain.side_effect = started.set
+            task = asyncio.create_task(provider(Path('a'), max_seconds=90))
+            await asyncio.wait_for(started.wait(), 1)
+            task.cancel()
+            await asyncio.wait_for(entered.wait(), 1)
+            task.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(task.done())
+            release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            child.kill.assert_called_once()
+            child.wait.assert_awaited_once()
+
+    async def test_request_limit_and_idle_exit(self):
+        provider = whisper.WhisperProvider(Path('.'))
+        first = child_with(OK)
+        with patch('asyncio.create_subprocess_exec', side_effect=[first, child_with(OK)]) as spawn:
+            with self.assertRaisesRegex(VoiceError, '^unavailable$'):
+                await provider(Path('x' * 4096), max_seconds=90)
+            spawn.assert_not_called()
+            self.assertEqual(await provider(Path('a'), max_seconds=90), 'ok')
+            first.returncode = 1
+            first.stdout.feed_eof()
+            self.assertEqual(await provider(Path('b'), max_seconds=90), 'ok')
+            first.kill.assert_not_called()
+            first.wait.assert_awaited_once()
+            await provider.aclose()
+
+    def test_bad_request_stops_worker(self):
+        for frame in (b' ' * 4096 + b'[1,"a",90]\n', b'[true,"a",90]\n', b'[1,"a",true]\n', b'[1,"a",90]'):
+            output = BytesIO()
+            with patch('sys.argv', ['worker', '.']), patch('sys.stdout', buffer=output), \
+                    patch('sys.stdin', buffer=BytesIO(frame)), patch.object(whisper, '_decode') as decode:
+                self.assertEqual(whisper.main(), 1)
+                decode.assert_not_called()
+                self.assertEqual(json.loads(output.getvalue()), [1, 'unavailable'])
+
+    async def test_timeout_then_new_clip(self):
+        async def download(target):
+            target.write(b'clip')
+
+        child = child_with()
+        provider = whisper.WhisperProvider(Path('.'))
+        processor = VoiceProcessor(provider, transcribe_timeout=0.05)
+        with patch('asyncio.create_subprocess_exec', side_effect=[child, child_with(OK)]):
+            with self.assertRaisesRegex(VoiceError, '^timeout$'):
+                await processor.process(VoiceInput(1, 4), download)
+            self.assertFalse(Path(json.loads(child.stdin.write.call_args.args[0])[1]).exists())
+            child.kill.assert_called_once()
+            child.wait.assert_awaited_once()
+            self.assertEqual(await processor.process(VoiceInput(1, 4), download), 'ok')
+            await provider.aclose()
+
+    async def test_oversized_real_pipe_does_not_block_wait(self):
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, '-c', 'import sys; sys.stdout.buffer.write(b"x"*2000000)',
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        with patch('asyncio.create_subprocess_exec', return_value=child):
+            async with asyncio.timeout(3):
+                with self.assertRaisesRegex(VoiceError, '^unavailable$'):
+                    await whisper.WhisperProvider(Path('.'))(Path('a'), max_seconds=90)
+        self.assertIsNotNone(child.returncode)
+
+    def test_worker_limits_and_recovery(self):
+        source = Mock()
+        av = Mock()
+        av.open.return_value.__enter__ = Mock(return_value=source)
+        av.open.return_value.__exit__ = Mock(return_value=False)
+        av.AudioResampler.return_value.resample.side_effect = lambda frame: [frame] if frame else []
+        model = Mock()
+        numpy = Mock()
+        numpy.concatenate.return_value.astype.return_value = 1.0
+        modules = dict(av=av, numpy=numpy, faster_whisper=SimpleNamespace(WhisperModel=model))
+        for codec, samples, length, expected in (
+            ('aac', 1, 1, 'unavailable'), ('opus', 0, 1, 'unavailable'),
+            ('opus', 1440001, 1, 'limit'), ('opus', 1, 4001, 'limit'),
+            ('opus', 1, None, 'unavailable'), ('opus', 1440000, 4000, 'ok'),
+        ):
+            source.streams.audio = [SimpleNamespace(codec_context=SimpleNamespace(name=codec))]
+            source.decode.return_value = [Mock(samples=samples)] if samples else []
+            infer = model.return_value.transcribe
+            infer.side_effect = RuntimeError() if length is None else None
+            infer.return_value = ([SimpleNamespace(text='x' * (length or 0))], None)
+            output = BytesIO()
+            with self.subTest(codec=codec, samples=samples, length=length), \
+                    patch.dict('sys.modules', modules), patch('sys.argv', ['worker', '.']), \
+                    patch('sys.stdin', buffer=BytesIO(b'[1,"a",90]\n[1,"b",90]\n')), patch('sys.stdout', buffer=output):
+                whisper.main()
+                frames = [json.loads(line) for line in output.getvalue().splitlines()]
+                if expected == 'ok':
+                    self.assertEqual([frame[4] for frame in frames], [1, 0])
+                    self.assertEqual([len(frame[-1]) for frame in frames], [4000, 4000])
+                else:
+                    self.assertEqual(frames, [[1, expected]])

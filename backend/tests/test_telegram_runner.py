@@ -285,3 +285,36 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         session.execute.assert_not_awaited()
         runner.send.assert_awaited_once_with(7, 'Распознано: «Запиши, что я учил SQL»\n\nОтвет')
         self.assertFalse(mock_voice.await_args.args[0].exists())
+
+    async def test_runner_closes_whisper(self):
+        from app.telegram.runner import _run
+
+        for mode, failure in (('off', False), ('whisper', False), ('whisper', True)):
+            started = asyncio.Event()
+
+            async def poll():
+                started.set()
+                await asyncio.Event().wait()
+
+            with self.subTest(mode=mode, failure=failure), TemporaryDirectory() as work, \
+                    patch.dict('os.environ', TELEGRAM_OWNER_ID='7', TELEGRAM_CHAT_ID='7',
+                               TELEGRAM_STT_PROVIDER=mode, TELEGRAM_STT_MODEL='.', TELEGRAM_STATE_DIR=work), \
+                    patch.dict('sys.modules', aiogram=SimpleNamespace(Bot=lambda token: bot)), \
+                    patch('app.telegram.runner.BackendClient') as backend, \
+                    patch('app.telegram.runner.WhisperProvider') as provider, \
+                    patch.object(asyncio.get_running_loop(), 'add_signal_handler'), \
+                    patch.object(TelegramRunner, 'poll', side_effect=poll):
+                bot = SimpleNamespace(id=1, session=SimpleNamespace(close=AsyncMock()))
+                backend.return_value.close = AsyncMock()
+                provider.return_value.aclose = AsyncMock(side_effect=RuntimeError if failure else None)
+                task = asyncio.create_task(_run())
+                await asyncio.wait_for(started.wait(), 2)
+                task.cancel()
+                with self.assertRaises(RuntimeError if failure else asyncio.CancelledError):
+                    await task
+                if mode == 'off':
+                    provider.assert_not_called()
+                else:
+                    provider.return_value.aclose.assert_awaited_once()
+                backend.return_value.close.assert_awaited_once()
+                bot.session.close.assert_awaited_once()

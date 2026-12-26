@@ -325,7 +325,8 @@ async def _run():
     state_dir = Path(os.getenv('TELEGRAM_STATE_DIR', '/state'))
     provider = os.getenv('TELEGRAM_STT_PROVIDER', 'off')
     model = os.getenv('TELEGRAM_STT_MODEL', '')
-    voice = VoiceProcessor(WhisperProvider(Path(model)) if provider == 'whisper' and model else None)
+    whisper = WhisperProvider(Path(model)) if provider == 'whisper' and model else None
+    voice = VoiceProcessor(whisper)
     bot = Bot(token)
     backend = BackendClient(os.getenv('LIFEOS_API_URL', 'http://api:8000'), os.getenv('LIFEOS_OWNER_TOKEN', ''))
     root = asyncio.current_task()
@@ -349,8 +350,14 @@ async def _run():
             tasks.create_task(runner.poll())
             tasks.create_task(runner.deliver(outbox))
     finally:
-        await backend.close()
-        await bot.session.close()
+        try:
+            if whisper is not None:
+                await whisper.aclose()
+        finally:
+            try:
+                await backend.close()
+            finally:
+                await bot.session.close()
 
 
 def main() -> int:
