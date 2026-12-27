@@ -15,9 +15,9 @@ LifeOS is a single-owner, backend-first assistant. Each phase has its own accept
 | 8 · Local operations and pilot | Windows Docker Desktop, loopback API and Telegram, checked backups and recovery, and bounded logs. Live acceptance passed for `v1.0.0`. The seven-day owner pilot remains pending and VPS deployment is deferred. See the [local operations guide](lifeos/local-operations.md) and [live acceptance record](lifeos/phase8-verification.md#live-acceptance). |
 | 8.1 · Conversational Telegram | Natural text and voice, temporary clarification, editable confirmation cards, and manual task flows with buttons. The owner voice check precedes the seven-day pilot. See [Phase 8.1 verification](lifeos/phase8-1-verification.md). |
 | 8.2 · Latency diagnostics | Safe timing and typing feedback. See [controlled measurements](lifeos/phase8-2-verification.md#final-verification). |
-| 8.5a · Local speech | Reuse Whisper, compare CPU and optional CUDA on identical inputs and verify recovery. See [verification](lifeos/phase8-5a-verification.md). |
+| 8.5a · Telegram speech | [Plan awaiting approval](superpowers/plans/2026-12-27-lifeos-phase8-5a-deepgram.md) for opt-in Deepgram Nova-3, owner settings, private credentials and removal of local STT. Preserve the [Whisper comparison](lifeos/phase8-5a-verification.md) and rollback images. |
 | 8.5b · Telegram responsiveness | Keep independent commands responsive during slow requests while preserving conversation order, confirmations and idempotency. |
-| 8.5c · Model latency | Reduce redundant calls, compare free models and bound provider delays. |
+| 8.5c · Model latency and memory | Reduce redundant calls, compare free models and bound provider delays. Reuse configurable short-term context and explicit owner memory with bounded retrieval from PostgreSQL and pgvector. |
 | 8.3 · Telegram presentation | Readable messages, compact actions and accurate confirmation cards. |
 | 8.4a · Personalization | Owner-specific tone and presentation settings. |
 | 8.4b · Onboarding and autonomy | First-run setup and scoped autonomy with existing server authorization. |

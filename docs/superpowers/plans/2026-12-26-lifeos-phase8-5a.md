@@ -1,5 +1,7 @@
 # LifeOS 8.5a — Повторное использование Whisper и сравнение CPU/GPU Implementation Plan
 
+> Исторический план для замеров 26 декабря. Решением владельца от 27 декабря его заменил [план перехода на Deepgram Nova-3](2026-12-27-lifeos-phase8-5a-deepgram.md). Запускать прежние задачи или развивать локальный STT по этому документу не следует.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ускорить повторные голосовые запросы без ухудшения распознавания и измерить отдельный вклад устройства.
