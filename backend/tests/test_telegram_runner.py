@@ -342,6 +342,26 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         backend.read.assert_not_awaited()
         self.assertNotIn('fake', runner.send.await_args.args[1])
 
+    async def test_restart_then_cancel_revokes_saved_voice_confirmation(self):
+        for command in ('Отмена', '/start', '/menu', '/help'):
+            with self.subTest(command=command):
+                backend = SimpleNamespace(read=AsyncMock(return_value=voice_settings(enabled=False)),
+                                          apply=AsyncMock(return_value=voice_settings()))
+                runner, state = self.make_runner(backend)
+                incoming = message()
+                incoming.text = '/voice enabled on'
+                await runner.handle(SimpleNamespace(update_id=1, message=incoming, callback_query=None))
+                confirm = dict(runner.send.await_args.kwargs['buttons'])['Подтвердить']
+                ingress = Ingress(OwnerIdentity(7, 7), Store(state._path), backend)
+                restarted = TelegramRunner(runner.bot, ingress, voice=None)
+                restarted.send = AsyncMock(return_value=4)
+                incoming.text = command
+                await restarted.handle(SimpleNamespace(update_id=2, message=incoming, callback_query=None))
+                await restarted.handle(SimpleNamespace(update_id=3, message=None, callback_query=SimpleNamespace(
+                    data=confirm, from_user=SimpleNamespace(id=7), message=message(sender=33), id='cb')))
+                backend.apply.assert_not_awaited()
+                self.assertIn('устарела', runner.bot.answer_callback_query.await_args.kwargs['text'])
+
     async def test_voice_setting_success_has_a_receipt(self):
         backend = SimpleNamespace(read=AsyncMock(return_value=voice_settings(enabled=False)),
                                   apply=AsyncMock(return_value=voice_settings()))

@@ -26,6 +26,7 @@ _MENU_ACTIONS = {'Сегодня': 'today', 'Задачи': 'tasks', 'Добав
 _SECTION_BUTTONS = (('Согласования', 'pending'), ('Статистика', 'stats'), ('Обучение', 'learning'),
                     ('Отчёты', 'reports'), ('Уведомления', 'inbox'), ('Таймер', 'timer'))
 _PAGE_SIZE = 6
+_VOICE_GROUP = 'voice_settings'
 _TASK_PREVIEWS = {'create_task', 'update_task', 'complete_task', 'propose_task_deletion', 'complete_task_with_activity'}
 _EVENT_PREVIEWS = {'create_event', 'update_event'}
 _PREVIEW_TARGETS = {**dict.fromkeys(_TASK_PREVIEWS, 'tasks'), **dict.fromkeys(_EVENT_PREVIEWS, 'events'),
@@ -158,7 +159,7 @@ class Menu:
             return await self.voice(session, params)
         command = command.split('@', 1)[0].lower()
         if command in {'/start', '/menu', '/help'}:
-            self._clear(session)
+            self._clear(session, revoke_voice=True)
         handler = {
             '/start': self.help, '/menu': self.help, '/help': self.command_help, '/tasks': self.tasks, '/add': self.add,
             '/status': self.status, '/today': self.today, '/plan': self.plan, '/pending': self.pending, '/timer': self.timer,
@@ -211,7 +212,10 @@ class Menu:
         zone = ZoneInfo(name) if name else None
         return self.clock().astimezone(zone or UTC).date(), zone
 
-    def _clear(self, session):
+    def _clear(self, session, *, revoke_voice=False):
+        # Consent buttons survive a restart, unlike the in-memory interaction.
+        if revoke_voice and self.interaction.group != _VOICE_GROUP:
+            session.invalidate(_VOICE_GROUP)
         if self.interaction.group:
             session.invalidate(self.interaction.group)
         self.interaction.clear()
@@ -293,7 +297,7 @@ class Menu:
                 return await self.send('Отправьте новое сообщение.', menu=True)
             self._clear(session)
             return await self.send('Напишите исправленный запрос целиком или запишите голосовое ещё раз.', menu=True)
-        self._clear(session)
+        self._clear(session, revoke_voice=kind in {'cancel', 'menu', 'back'})
         if kind == 'cancel':
             return await self.send('Отменено. Выберите раздел в меню.', menu=True)
         if kind in {'menu', 'back'}:
@@ -732,14 +736,11 @@ class Menu:
             intent = Intent.voice_settings(config, tag)
         except ValueError:
             raise MenuInputError(usage) from None
-        self._clear(session)
-        # Revoke any previous card, including one issued before a restart.
-        group = 'voice_settings'
-        session.invalidate(group)
-        self.interaction.set('voice_settings', group=group)
+        self._clear(session, revoke_voice=True)
+        self.interaction.set('voice_settings', group=_VOICE_GROUP)
         await self._buttons(session, f'Применить настройки голоса?\n{_pretty(config)}\n{notice}', [
             ('Подтвердить', intent), ('Отменить', UiAction('cancel')),
-        ], group=group)
+        ], group=_VOICE_GROUP)
 
     async def schedule(self, session, params):
         response = await self._read(session, '/api/automation/settings')
