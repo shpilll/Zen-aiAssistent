@@ -21,6 +21,7 @@ class DeepgramClient:
     def __init__(self, api_key: str, *, transport: httpx.AsyncBaseTransport | None = None):
         if not re.fullmatch(r'[!-~]{1,4096}', api_key):
             raise ValueError('Invalid Deepgram configuration')
+        self._api_key = api_key
         self._client = httpx.AsyncClient(
             transport=transport, trust_env=False, follow_redirects=False,
             headers={'Authorization': f'Token {api_key}', 'Content-Type': 'audio/ogg', 'Accept-Encoding': 'identity'},
@@ -42,7 +43,7 @@ class DeepgramClient:
                 with latency.span('stt_http'):
                     async with self._client.stream('POST', _ENDPOINT, content=audio, params=params,
                                                    timeout=config.timeout_seconds) as response:
-                        return await _transcript(response)
+                        return await _transcript(response, self._api_key)
         except (httpx.TimeoutException, TimeoutError):
             raise VoiceError('timeout') from None
         except VoiceError:
@@ -51,7 +52,7 @@ class DeepgramClient:
             raise VoiceError('unavailable') from None
 
 
-async def _transcript(response: httpx.Response) -> str:
+async def _transcript(response: httpx.Response, api_key: str) -> str:
     if response.is_redirect:
         raise VoiceError('redirect')
     if not response.is_success:
@@ -67,7 +68,7 @@ async def _transcript(response: httpx.Response) -> str:
         text = json.loads(body.decode('utf-8'))['results']['channels'][0]['alternatives'][0]['transcript']
     except (ValueError, KeyError, TypeError, IndexError, RecursionError):
         raise VoiceError('invalid_response') from None
-    if not isinstance(text, str) or any('\ud800' <= char <= '\udfff' for char in text):
+    if not isinstance(text, str) or api_key in text or any('\ud800' <= char <= '\udfff' for char in text):
         raise VoiceError('invalid_response')
     if len(text) > MAX_TRANSCRIPT:
         raise VoiceError('limit')

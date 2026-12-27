@@ -48,6 +48,24 @@ class DeepgramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await client.transcribe(original_ogg, CONFIG), 'TEXT_CANARY')
         self.assertNotIn('cookie', requests[-1].headers)
 
+    async def test_successful_response_cannot_forward_reflected_credential(self):
+        requests, delivered = [], []
+
+        def handler(request):
+            requests.append(request)
+            credential = request.headers['authorization'].removeprefix('Token ')
+            return reply(f'RESPONSE_CANARY {credential} end')
+
+        client = self.client(handler)
+        with self.assertLogs(level='INFO') as logs, latency.capture(0) as timing:
+            latency.admit(0)
+            with self.assertRaisesRegex(VoiceError, '^invalid_response$'):
+                delivered.append(await client.transcribe(b'AUDIO_CANARY', CONFIG))
+            timing.emit('voice')
+        self.assertEqual(delivered, [])
+        self.assertEqual(len(requests), 1)
+        self.assertNotIn('CANARY', str(logs.output))
+
     async def test_provider_failures_are_safe_and_single_attempt(self):
         calls = []
 
