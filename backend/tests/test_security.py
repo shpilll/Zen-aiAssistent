@@ -29,12 +29,14 @@ class OwnerBoundaryTests(unittest.TestCase):
             "/", "/docs", "/docs/oauth2-redirect", "/redoc",
             "/openapi.json", "/api/categories", "/api/projects", "/api/goals",
             "/api/tasks", "/api/notes", "/api/documents", "/api/chats",
+            "/api/voice/settings",
             "/api/documents/00000000-0000-0000-0000-000000000000/content",
         ]]
         routes.extend(("POST", path) for path in [
             "/api/rag/search", "/api/rag/ask", "/api/agent/run", "/api/tasks",
             "/api/chats/00000000-0000-0000-0000-000000000000/messages",
         ])
+        routes.append(("PUT", "/api/voice/settings"))
         credentials = {
             "anonymous": {},
             "wrong bearer": {"Authorization": "Bearer wrong"},

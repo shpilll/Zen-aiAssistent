@@ -2,6 +2,8 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse
 from app.chat.routes import router as chat_router
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,6 +28,7 @@ from app.learning.routes import router as learning_router
 from app.scheduling.routes import router as scheduling_router
 
 from app.security import OwnerAuthMiddleware
+from app import voice_settings
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +71,15 @@ app.include_router(automation_router)
 app.include_router(learning_router)
 app.include_router(planning_router)
 app.include_router(memory_router)
+app.include_router(voice_settings.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_failed(request: Request, exc: RequestValidationError):
+    # Even invalid field names may contain credentials pasted into the settings form.
+    if request.scope.get("endpoint") is voice_settings.put_settings:
+        return JSONResponse({"detail": "Invalid voice settings"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(ProviderError)

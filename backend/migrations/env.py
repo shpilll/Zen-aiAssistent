@@ -1,4 +1,5 @@
 from alembic import context
+from app import voice_settings
 from app.automation import models as automation_models
 from app.learning import models as learning_models
 from app.activity import models as activity_models  # Register the actual-time ledger.

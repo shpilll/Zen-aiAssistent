@@ -26,7 +26,7 @@ SEEDS = {
 }
 
 
-class MigrationTests(unittest.TestCase):
+class DisposableDatabase(unittest.TestCase):
     def setUp(self):
         name = "lifeos_fixture_" + uuid4().hex
         url = database_url()
@@ -42,6 +42,25 @@ class MigrationTests(unittest.TestCase):
         self.addCleanup(self.engine.dispose)
         self.enterContext(patch.dict(os.environ, POSTGRES_DB=name))
         self.config = Config("alembic.ini")
+
+
+class MigrationTests(DisposableDatabase):
+    def test_voice_settings_upgrade_preserves_tasks_and_blocks_lossy_rollback(self):
+        command.upgrade(self.config, "0020_scheduled_plan_proposals")
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql("INSERT INTO tasks(title) VALUES ('before voice')")
+        command.upgrade(self.config, "head")
+        with self.engine.begin() as conn:
+            self.assertEqual(conn.exec_driver_sql("SELECT title FROM tasks").scalar_one(), "before voice")
+            self.assertEqual(conn.exec_driver_sql("SELECT count(*) FROM voice_settings").scalar_one(), 0)
+            conn.exec_driver_sql("INSERT INTO voice_settings VALUES (1, '{}', 1)")
+        for update in ("id = 2", "version = 0"):
+            with self.subTest(update=update), self.assertRaises(IntegrityError), self.engine.begin() as conn:
+                conn.exec_driver_sql(f"UPDATE voice_settings SET {update}")
+        with self.assertRaisesRegex(RuntimeError, "restore a verified pre-upgrade backup"):
+            command.downgrade(self.config, "0020_scheduled_plan_proposals")
+        with self.engine.connect() as conn:
+            self.assertEqual(conn.exec_driver_sql("SELECT version FROM voice_settings").scalar_one(), 1)
 
     def test_fresh_seed_constraints_and_repeat_upgrade(self):
         command.upgrade(self.config, "head")
