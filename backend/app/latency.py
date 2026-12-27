@@ -10,7 +10,9 @@ from time import monotonic_ns
 _LOG = logging.getLogger(__name__)
 _LOG.setLevel(logging.INFO)
 _LOCAL = ('queue', 'download', 'stt', 'api', 'render', 'send')
-_NESTED = ('decode', 'load', 'infer', 'llm', 'tool')
+_NESTED = ('decode', 'load', 'infer', 'stt_http', 'llm', 'tool')
+_VOICE_ERRORS = ('disabled', 'limit', 'empty', 'busy', 'timeout', 'unavailable', 'invalid_audio',
+                 'uncertain', 'auth', 'credit', 'rate_limit', 'rejected', 'redirect', 'invalid_response')
 _OUTCOMES = ('ok', 'preview', 'clarification', 'error', 'timeout', 'uncertain', 'cancelled')
 _ASSISTANT_ERRORS = ('no_key', 'model_unavailable', 'rate_limit', 'timeout', 'transport', 'invalid_frame',
                      'provider_error', 'call_limit', 'tool_limit', 'context_limit', 'message_limit',
@@ -29,6 +31,8 @@ class Timing:
     missing: set[str] = field(default_factory=set)
     pre_poll_age_ms: float | None = None
     assistant_error: str | None = None
+    voice_error: str | None = None
+    audio_ms: float | None = None
 
     def summary(self, end_ns: int) -> dict:
         covered = 0
@@ -41,6 +45,10 @@ class Timing:
                    pre_poll_age_ms=self.pre_poll_age_ms)
         if self.assistant_error is not None:
             row['assistant_error'] = self.assistant_error
+        if self.voice_error is not None:
+            row['voice_error'] = self.voice_error
+        if self.audio_ms is not None:
+            row['audio_ms'] = self.audio_ms
         for stage in _LOCAL + _NESTED:
             unavailable = stage in ('decode', 'load', 'infer') and 'stt' in self.counts and stage not in self.counts
             known = stage not in self.missing and not unavailable
@@ -73,6 +81,19 @@ def assistant_failure(code: str | None) -> None:
     timing = _current.get()
     if timing:
         timing.assistant_error = code if code in _ASSISTANT_ERRORS else 'unknown'
+
+
+def voice_failure(code: str) -> None:
+    timing = _current.get()
+    if timing:
+        timing.voice_error = code if code in _VOICE_ERRORS else 'unknown'
+        mark(code if code in ('uncertain', 'timeout') else 'error')
+
+
+def voice_duration(milliseconds: float) -> None:
+    timing = _current.get()
+    if timing:
+        timing.audio_ms = milliseconds
 
 
 def record(stage: str, ns: int, count: int = 1) -> None:

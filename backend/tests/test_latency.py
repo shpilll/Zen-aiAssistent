@@ -128,3 +128,21 @@ class LatencyTests(unittest.IsolatedAsyncioTestCase):
         rows = [json.loads(r.getMessage().removeprefix('LIFEOS_LATENCY ')) for r in logs.records]
         self.assertEqual(rows[0]['kind'], 'text')
         self.assertGreaterEqual(rows[1]['queue_ms'], rows[0]['total_ms'])
+
+    def test_voice_timings_do_not_double_count_or_echo_errors(self):
+        with latency.capture(0) as timing, patch.object(latency, 'monotonic_ns',
+                                                       side_effect=[0, 1, 2, 3, 5, 6]):
+            with latency.span('stt'):
+                with latency.span('decode'):
+                    pass
+                with latency.span('stt_http'):
+                    pass
+            latency.voice_failure('SECRET_CANARY')
+        row = timing.summary(7)
+        self.assertEqual(row['other_ms'], 1e-6)
+        self.assertEqual(row['stt_http_count'], 1)
+        self.assertEqual(row['stt_http_ms'], 2e-6)
+        self.assertIsNone(row['load_ms'])
+        self.assertIsNone(row['infer_ms'])
+        self.assertEqual(row['voice_error'], 'unknown')
+        self.assertNotIn('SECRET_CANARY', str(row))
