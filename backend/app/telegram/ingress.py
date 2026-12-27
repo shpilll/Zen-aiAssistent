@@ -15,6 +15,7 @@ from app.agent.commands import CommandRequest
 from app.automation.schemas import AutomationConfig
 from app.telegram.client import BackendClient, BackendUnavailable
 from app.telegram.state import Store
+from app.voice_settings import VoiceConfig
 
 
 _MAX_ID = (1 << 52) - 1
@@ -131,6 +132,14 @@ class Intent:
         return cls._build("PUT", "/api/automation/settings", json.loads(validated), _require_tag(if_match))
 
     @classmethod
+    def voice_settings(cls, config: dict, if_match: str) -> "Intent":
+        try:
+            values = VoiceConfig.model_validate(config)
+        except ValidationError:
+            raise ValueError("Invalid LifeOS voice settings") from None
+        return cls._build("PUT", "/api/voice/settings", values.model_dump(), _require_tag(if_match))
+
+    @classmethod
     def _build(cls, method: str, path: str, body: dict, if_match: str | None) -> "Intent":
         intent = object.__new__(cls)
         object.__setattr__(intent, "_encoded", _encode({
@@ -207,6 +216,10 @@ class Session:
         if continuation is not None:
             return await self._backend.assistant(message, mode=mode, continuation=continuation)
         return await self._backend.assistant(message, mode=mode)
+
+    def claim_stt(self) -> bool:
+        self._require_active()
+        return self._store.claim_stt(self._key)
 
     async def execute(self, intent: Intent):
         self._require_active()

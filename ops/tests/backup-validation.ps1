@@ -22,7 +22,7 @@ try {
     $archive = Join-Path $snapshot 'postgres.dump'
     [IO.File]::WriteAllText($archive, 'fixture archive')
     $config = Join-Path $snapshot 'deployment.json'
-    [IO.File]::WriteAllText($config, '{}')
+    [IO.File]::WriteAllText($config, '{"TELEGRAM_STT_PROVIDER":"whisper","LIFEOS_TELEGRAM_WITH_WHISPER":1}')
     $manifestPath = Join-Path $snapshot 'manifest.json'
     $manifest = @{
         format = 1
@@ -75,10 +75,20 @@ try {
         $Override = Join-Path $root 'network.yaml'
         $Subnet = '10.244.103.0/24'
         $OtherSubnet = '10.244.104.0/24'
-        [IO.File]::WriteAllText($envFile, "API_PORT=18843`nLIFEOS_OWNER_TOKEN=synthetic-stage-only-token")
+        [IO.File]::WriteAllText($envFile, "API_PORT=18843`nLIFEOS_OWNER_TOKEN=synthetic-stage-only-token`nDEEPGRAM_API_KEY=synthetic-key")
         $OverrideText = "networks:`n  default:`n    ipam:`n      config:`n        - subnet: "
         [IO.File]::WriteAllText($Override, $OverrideText + $Subnet)
         $Target = Get-ComposeTarget 'p8-validation-target' $envFile $Override $Stage
+        $Services = $Target.model.services
+        if ($Services.telegram.environment.DEEPGRAM_API_KEY -cne 'synthetic-key' -or
+            ($Services.Keys | Where-Object { $_ -ne 'telegram' -and $Services[$_].environment.Contains('DEEPGRAM_API_KEY') })) {
+            throw 'Only the Telegram service should receive the voice key.'
+        }
+        $Deployment = Join-Path $Stage 'deployment.json'
+        Write-DeploymentConfig $Target.model $Deployment
+        if ((Get-Content -Raw -LiteralPath $Deployment) -match 'synthetic-key|DEEPGRAM|TELEGRAM_STT|WHISPER') {
+            throw 'Backup deployment metadata includes speech recognition settings.'
+        }
         $CopiedEnv = $Target.arguments[[array]::IndexOf($Target.arguments, '--env-file') + 1]
         Assert-PrivateAcl (Get-SafeItem $CopiedEnv)
         if ($IsWindows) {
@@ -107,6 +117,31 @@ try {
         Clear-PrivateStage $Stage
     }
     if (Test-Path -LiteralPath $Stage) { throw 'Private Compose staging files were not cleaned up.' }
+
+    $Launcher = Join-Path $PSScriptRoot '../lifeos.ps1'
+    [IO.File]::WriteAllLines($envFile, @(
+        'LIFEOS_OWNER_TOKEN=synthetic-stage-only-token-for-validation',
+        'POSTGRES_PASSWORD=synthetic-test-secret', 'TELEGRAM_OWNER_ID=7', 'TELEGRAM_CHAT_ID=7',
+        'TELEGRAM_BOT_TOKEN=123456:synthetic-test-only-token'
+    ))
+    & $Launcher -Action Validate -ProjectName p8-validation-target -Telegram -EnvFile $envFile
+    [IO.File]::WriteAllText($Override, @"
+services:
+  telegram:
+    volumes:
+      - old_models:/models/whisper:ro
+volumes:
+  old_models:
+"@)
+    $Refused = $false
+    try {
+        & $Launcher -Action Validate -ProjectName p8-validation-target -Telegram -EnvFile $envFile -OverrideFile $Override
+    }
+    catch {
+        if ($_.Exception.Message -notlike '*Telegram*mount*') { throw }
+        $Refused = $true
+    }
+    if (-not $Refused) { throw 'Launcher accepted a legacy model mount.' }
 
     $manifest.files.Remove('../target.env')
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath

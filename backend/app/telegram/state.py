@@ -78,25 +78,28 @@ class Store:
                 CREATE TABLE IF NOT EXISTS update_receipts (
                     owner INTEGER NOT NULL, chat INTEGER NOT NULL, update_id INTEGER NOT NULL,
                     message_id INTEGER, callback TEXT, expires REAL NOT NULL, done INTEGER NOT NULL DEFAULT 0,
-                    intent TEXT, attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, chat, update_id)
+                    intent TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+                    stt_started INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, chat, update_id)
                 )
             """)
             if not any(column[1] == "attempts" for column in db.execute("PRAGMA table_info(update_receipts)")):
                 db.execute("ALTER TABLE update_receipts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+            if not any(column[1] == "stt_started" for column in db.execute("PRAGMA table_info(update_receipts)")):
+                db.execute("ALTER TABLE update_receipts ADD COLUMN stt_started INTEGER NOT NULL DEFAULT 0")
             self._ensure_buttons(db)
             db.execute("DELETE FROM buttons WHERE expires <= ?", (now,))
             db.execute("DELETE FROM update_receipts WHERE expires <= ?", (now,))
             previous = db.execute("""
-                SELECT message_id, callback, done, intent, attempts FROM update_receipts
+                SELECT message_id, callback, done, intent, attempts, stt_started FROM update_receipts
                 WHERE owner = ? AND chat = ? AND update_id = ?
             """, key).fetchone()
             if previous is not None:
-                saved_message, saved_callback, done, intent, attempts = previous
+                saved_message, saved_callback, done, intent, attempts, stt_started = previous
                 if (saved_message, saved_callback) != (message_id, callback):
                     return "stale", None, False
                 if done:
                     return "duplicate", None, False
-                if attempts >= _ATTEMPT_LIMIT:
+                if attempts >= _ATTEMPT_LIMIT or (stt_started and intent is None):
                     # The last attempt started before a crash. Its effect is unknown.
                     self._finish(db, key)
                     return "uncertain", None, False
@@ -126,6 +129,14 @@ class Store:
                 VALUES (?, ?, ?, ?, ?, ?, ?, 1)
             """, (*key, message_id, callback, now + _RECEIPT_SECONDS, intent))
             return "pending", intent, False
+
+    def claim_stt(self, key) -> bool:
+        with self._transaction() as db:
+            return db.execute("""
+                UPDATE update_receipts SET stt_started = 1
+                WHERE owner = ? AND chat = ? AND update_id = ? AND done = 0 AND expires > ?
+                AND stt_started = 0 AND callback IS NULL AND intent IS NULL
+            """, (*key, self._clock())).rowcount == 1
 
     def record_intent(self, key, intent: str, *, replaces: str | None = None) -> None:
         with self._transaction() as db:

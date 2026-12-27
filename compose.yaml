@@ -94,17 +94,13 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.telegram
-      args:
-        LIFEOS_TELEGRAM_WITH_WHISPER: ${LIFEOS_TELEGRAM_WITH_WHISPER:-0}
     environment:
       LIFEOS_API_URL: http://api:8000
       LIFEOS_OWNER_TOKEN: ${LIFEOS_OWNER_TOKEN:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_OWNER_ID: ${TELEGRAM_OWNER_ID:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
-      TELEGRAM_STT_PROVIDER: ${TELEGRAM_STT_PROVIDER:-off}
-      TELEGRAM_STT_MODEL: /models/whisper
-      HF_HUB_OFFLINE: "1"
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
     depends_on:
       api:
         condition: service_healthy
@@ -113,11 +109,9 @@ services:
       - /tmp:size=16m,mode=1777
     volumes:
       - telegram_state:/state
-      - telegram_models:/models/whisper:ro
     restart: ${LIFEOS_TELEGRAM_RESTART_POLICY:-on-failure:3}
     logging: *bounded_logs
 
 volumes:
   postgres_data:
   telegram_state:
-  telegram_models:

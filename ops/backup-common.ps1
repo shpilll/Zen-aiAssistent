@@ -165,7 +165,7 @@ function Get-ComposeTarget([string]$Project, [string]$EnvPath, [string]$Override
         if ($Model.name -cne $Project -or $Model.networks.default.name -cne "${Project}_default") {
             throw 'Unexpected Compose project or network identity.'
         }
-        foreach ($Volume in @('postgres_data', 'telegram_state', 'telegram_models')) {
+        foreach ($Volume in @('postgres_data', 'telegram_state')) {
             $Spec = $Model.volumes[$Volume]
             if ($Spec.name -cne "${Project}_$Volume" -or $Spec.external -or $Spec.driver_opts -or
                 ($Spec.driver -and $Spec.driver -cne 'local')) {
@@ -253,10 +253,6 @@ function Write-DeploymentConfig($Model, [string]$Destination) {
         $Value = $Model.services.api.environment[$Name]
         if ($Value -cmatch '^\d{1,9}$') { $Settings[$Name] = [int]$Value }
     }
-    $Stt = $Model.services.telegram.environment.TELEGRAM_STT_PROVIDER
-    if ($Stt -cin @('off', 'whisper')) { $Settings['TELEGRAM_STT_PROVIDER'] = $Stt }
-    $Voice = $Model.services.telegram.build.args.LIFEOS_TELEGRAM_WITH_WHISPER
-    if ($Voice -cin @('0', '1')) { $Settings['LIFEOS_TELEGRAM_WITH_WHISPER'] = [int]$Voice }
     $Settings | ConvertTo-Json | Set-Content -LiteralPath $Destination
 }
 
@@ -361,7 +357,7 @@ function Assert-FreshTarget($Target, [string]$Lock = '') {
     if ($Containers.Count -or $Networks.Count -or $Volumes.Count -or
         ($Names -cmatch ("^" + [regex]::Escape($Project) + "-(db|api|indexer|automation|telegram)-[0-9]+$")) -or
         "${Project}_default" -cin $NetworkNames -or "${Project}_postgres_data" -cin $VolumeNames -or
-        "${Project}_telegram_state" -cin $VolumeNames -or "${Project}_telegram_models" -cin $VolumeNames -or
+        "${Project}_telegram_state" -cin $VolumeNames -or
         (-not $Lock -and "${Project}-lifeos-restore" -cin $Names)) {
         throw 'Restore target is not fresh. Existing Docker resources were found for the named project.'
     }

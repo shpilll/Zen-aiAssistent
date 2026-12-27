@@ -19,6 +19,15 @@ def message(*, sender=7, chat=7, kind='private', message_id=3):
                            message_id=message_id, date=1, text='Привет', voice=None)
 
 
+def voice_settings(**overrides):
+    data = dict(enabled=True, model='nova-3', language='ru', timeout_seconds=30, max_seconds=90, version=2)
+    return httpx.Response(200, json={**data, **overrides}, headers={'etag': '"' + 'a' * 64 + '"'})
+
+
+def transcript(text):
+    return httpx.Response(200, json={'results': {'channels': [{'alternatives': [{'transcript': text}]}]}})
+
+
 class RunnerTests(unittest.IsolatedAsyncioTestCase):
     def make_runner(self, backend, *, voice=None):
         work = self.enterContext(TemporaryDirectory())
@@ -59,7 +68,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
                     finally:
                         order.append('stopped')
 
-                async def recognize(meta, download):
+                async def recognize(meta, download, *, config, claim):
                     await asyncio.wait_for(started.wait(), 1)
                     if scenario == 'timeout':
                         raise VoiceError('timeout')
@@ -67,7 +76,8 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
 
                 backend = SimpleNamespace(assistant=AsyncMock(return_value=httpx.Response(
                     200, json={'status': 'answer', 'answer': 'Ответ'})))
-                runner, _ = self.make_runner(backend, voice=SimpleNamespace(process=recognize))
+                backend.read = AsyncMock(return_value=voice_settings())
+                runner, _ = self.make_runner(backend, voice=SimpleNamespace(client=object(), process=recognize))
                 bot = runner.bot
                 bot.send_chat_action.side_effect = action
                 runner.send.side_effect = lambda *args, **kwargs: order.append('send')
@@ -258,38 +268,119 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
 
-    async def test_voice_uses_mock_telegram_download_and_text_assistant(self):
-        model = AsyncMock(return_value=httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'}))
-        session = SimpleNamespace(backend=SimpleNamespace(assistant=model), execute=AsyncMock())
-        mock_voice = AsyncMock(return_value='Запиши, что я учил SQL')
-
-        async def route(envelope, handler):
-            self.assertEqual((envelope.chat_id, envelope.user_id), (7, 7))
-            await handler(session)
-            return SimpleNamespace(status='handled', value=None)
-
-        async def download(_, *, destination, seek, timeout):
-            self.assertFalse(seek)
-            destination.write(b'fake-ogg')
-            destination.flush()
-
-        bot = SimpleNamespace(id=33, get_file=AsyncMock(return_value=SimpleNamespace(file_path='file.ogg')),
-                              download_file=AsyncMock(side_effect=download))
-        runner = TelegramRunner(bot, SimpleNamespace(handle=route), voice=VoiceProcessor(mock_voice))
-        runner.send = AsyncMock(return_value=11)
-        incoming = message()
+    def voice_update(self, uid=1, **options):
+        incoming = message(**options)
         incoming.text = None
-        incoming.voice = SimpleNamespace(duration=4, file_size=8, file_id='fixture')
-        await runner.handle(SimpleNamespace(update_id=44, message=incoming, callback_query=None))
-        model.assert_awaited_once_with('Запиши, что я учил SQL', mode='auto')
-        session.execute.assert_not_awaited()
-        runner.send.assert_awaited_once_with(7, 'Распознано: «Запиши, что я учил SQL»\n\nОтвет')
-        self.assertFalse(mock_voice.await_args.args[0].exists())
+        incoming.voice = SimpleNamespace(duration=1, file_size=8, file_id='fixture')
+        return SimpleNamespace(update_id=uid, message=incoming, callback_query=None)
 
-    async def test_runner_closes_whisper(self):
+    def with_voice(self, post):
+        from app.telegram.deepgram import DeepgramClient
+
+        client = DeepgramClient('synthetic', transport=httpx.MockTransport(post))
+        self.addAsyncCleanup(client.aclose)
+        backend = SimpleNamespace(read=AsyncMock(return_value=voice_settings()), assistant=AsyncMock(
+            return_value=httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})))
+        runner, state = self.make_runner(backend, voice=VoiceProcessor(client))
+        runner.bot.get_file = AsyncMock(return_value=SimpleNamespace(file_path='file.ogg'))
+        runner.bot.download_file = AsyncMock(side_effect=lambda path, **kw: kw['destination'].write(b'fake-ogg'))
+        self.enterContext(patch('app.telegram.voice._validate_ogg', return_value=500))
+        return runner, state, backend
+
+    async def test_voice_disabled_without_key_or_settings(self):
+        post = AsyncMock()
+        runner, _, backend = self.with_voice(post)
+        backend.read.side_effect = [BackendUnavailable(), httpx.Response(403), httpx.Response(200, json={}),
+                                    voice_settings(enabled='yes'), voice_settings(enabled=False)]
+        for uid in range(5):
+            await runner.handle(self.voice_update(uid))
+        self.assertIn('/voice', runner.send.await_args.args[1])
+        runner.voice = VoiceProcessor(None)
+        await runner.handle(self.voice_update(6))
+        self.assertIn('DEEPGRAM_API_KEY', runner.send.await_args.args[1])
+        self.assertEqual(backend.read.await_count, 5)
+        runner.bot.get_file.assert_not_awaited()
+        post.assert_not_awaited()
+        await runner.handle(SimpleNamespace(update_id=7, message=message(), callback_query=None))
+        backend.assistant.assert_awaited_once()
+
+    async def test_unauthorized_voice_never_leaves_bot(self):
+        post = AsyncMock()
+        runner, _, backend = self.with_voice(post)
+        for args in ({'sender': 8}, {'kind': 'group'}, {'chat': 8}):
+            await runner.handle(self.voice_update(**args))
+        backend.read.assert_not_awaited()
+        runner.bot.get_file.assert_not_awaited()
+        post.assert_not_awaited()
+
+    async def test_pending_update_after_stt_restart(self):
+        post = AsyncMock(side_effect=httpx.ReadTimeout('lost'))
+        runner, state, backend = self.with_voice(post)
+        runner.send.side_effect = TelegramTransient()
+        with self.assertRaises(TelegramTransient):
+            await runner.handle(self.voice_update())
+        restarted = TelegramRunner(runner.bot, Ingress(OwnerIdentity(7, 7), Store(state._path), backend),
+                                   voice=runner.voice)
+        restarted.send = AsyncMock(return_value=3)
+        await restarted.handle(self.voice_update())
+        await restarted.handle(self.voice_update())
+        self.assertEqual(post.await_count, 1)
+        restarted.send.assert_awaited_once()
+        self.assertIn('текст', restarted.send.await_args.args[1])
+        runner.bot.get_file.assert_awaited_once()
+        backend.assistant.assert_not_awaited()
+
+    async def test_forwarded_voice_command_never_reaches_model_or_settings(self):
+        backend = SimpleNamespace(assistant=AsyncMock(return_value=httpx.Response(200, json={'status': 'answer'})),
+                                  read=AsyncMock())
+        runner, _ = self.make_runner(backend)
+        incoming = message()
+        incoming.text = '/voice api_key fake'
+        incoming.forward_origin = object()
+        await runner.handle(SimpleNamespace(update_id=1, message=incoming, callback_query=None))
+        backend.assistant.assert_not_awaited()
+        backend.read.assert_not_awaited()
+        self.assertNotIn('fake', runner.send.await_args.args[1])
+
+    async def test_voice_setting_success_has_a_receipt(self):
+        backend = SimpleNamespace(read=AsyncMock(return_value=voice_settings(enabled=False)),
+                                  apply=AsyncMock(return_value=voice_settings()))
+        runner, _ = self.make_runner(backend)
+        incoming = message()
+        incoming.text = '/voice enabled on'
+        await runner.handle(SimpleNamespace(update_id=1, message=incoming, callback_query=None))
+        confirm = dict(runner.send.await_args.kwargs['buttons'])['Подтвердить']
+        await runner.handle(SimpleNamespace(update_id=2, message=None, callback_query=SimpleNamespace(
+            data=confirm, from_user=SimpleNamespace(id=7), message=message(sender=33), id='cb')))
+        self.assertIn('включён', runner.send.await_args.args[1])
+        self.assertFalse(runner.interaction.active())
+
+    async def test_stt_failure_retains_pending_card(self):
+        post = AsyncMock(side_effect=[httpx.Response(402), httpx.Response(429), httpx.ReadTimeout('lost'),
+                                      transcript('')])
+        runner, _, backend = self.with_voice(post)
+        for uid, kind in enumerate(('preview', 'clarification', 'due', 'preview_edit')):
+            runner.interaction.set(kind, {'title': 'SQL'}, group='card')
+            await runner.handle(self.voice_update(uid))
+            self.assertEqual((runner.interaction.kind, runner.interaction.group), (kind, 'card'))
+            self.assertEqual(runner.interaction.data, {'title': 'SQL'})
+        self.assertEqual(len({c.args[1] for c in runner.send.await_args_list}), 4)
+        backend.assistant.assert_not_awaited()
+
+    async def test_voice_uses_mock_telegram_download_and_text_assistant(self):
+        post = AsyncMock(return_value=transcript('Запиши, что я учил SQL'))
+        runner, _, backend = self.with_voice(post)
+        await runner.handle(self.voice_update())
+        await runner.handle(self.voice_update())
+        self.assertEqual(post.await_count, 1)
+        self.assertEqual(post.await_args.args[0].content, b'fake-ogg')
+        backend.assistant.assert_awaited_once_with('Запиши, что я учил SQL', mode='auto')
+        runner.send.assert_awaited_once_with(7, 'Распознано: «Запиши, что я учил SQL»\n\nОтвет')
+
+    async def test_runner_closes_deepgram(self):
         from app.telegram.runner import _run
 
-        for mode, failure in (('off', False), ('whisper', False), ('whisper', True)):
+        for mode, failure in (('', False), ('bad key', False), ('synthetic', False), ('synthetic', True)):
             started = asyncio.Event()
 
             async def poll():
@@ -298,23 +389,25 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
 
             with self.subTest(mode=mode, failure=failure), TemporaryDirectory() as work, \
                     patch.dict('os.environ', TELEGRAM_OWNER_ID='7', TELEGRAM_CHAT_ID='7',
-                               TELEGRAM_STT_PROVIDER=mode, TELEGRAM_STT_MODEL='.', TELEGRAM_STATE_DIR=work), \
+                               DEEPGRAM_API_KEY=mode, TELEGRAM_STATE_DIR=work), \
                     patch.dict('sys.modules', aiogram=SimpleNamespace(Bot=lambda token: bot)), \
                     patch('app.telegram.runner.BackendClient') as backend, \
-                    patch('app.telegram.runner.WhisperProvider') as provider, \
+                    patch('app.telegram.runner.DeepgramClient') as provider, \
                     patch.object(asyncio.get_running_loop(), 'add_signal_handler'), \
                     patch.object(TelegramRunner, 'poll', side_effect=poll):
                 bot = SimpleNamespace(id=1, session=SimpleNamespace(close=AsyncMock()))
                 backend.return_value.close = AsyncMock()
+                if mode == 'bad key':
+                    provider.side_effect = ValueError()
                 provider.return_value.aclose = AsyncMock(side_effect=RuntimeError if failure else None)
                 task = asyncio.create_task(_run())
                 await asyncio.wait_for(started.wait(), 2)
                 task.cancel()
                 with self.assertRaises(RuntimeError if failure else asyncio.CancelledError):
                     await task
-                if mode == 'off':
+                if not mode:
                     provider.assert_not_called()
-                else:
+                elif mode == 'synthetic':
                     provider.return_value.aclose.assert_awaited_once()
                 backend.return_value.close.assert_awaited_once()
                 bot.session.close.assert_awaited_once()

@@ -50,6 +50,73 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         return self.Update(**{"update_id": update_id, "user_id": 13, "chat_id": 19,
                               "chat_type": "private", **kwargs})
 
+    async def test_old_receipts_claim_once_and_replay_saved_intent_first(self):
+        from app.telegram.client import BackendUnavailable
+        from app.telegram.ingress import Intent
+        from app.telegram.state import Store
+
+        db = sqlite3.connect(self.path)
+        with db:
+            db.execute("""
+                CREATE TABLE update_receipts (
+                    owner INTEGER, chat INTEGER, update_id INTEGER, message_id INTEGER, callback TEXT,
+                    expires REAL, done INTEGER DEFAULT 0, intent TEXT, PRIMARY KEY(owner, chat, update_id))
+            """)
+            db.execute("INSERT INTO update_receipts(owner,chat,update_id,expires) VALUES(13,19,1,200)")
+        db.close()
+        store = Store(self.path, clock=lambda: self.clock)
+
+        async def handler(session):
+            self.assertTrue(session.claim_stt())
+            self.assertFalse(store.claim_stt((13, 19, 1)))
+            return await session.execute(Intent.command([{"operation": "create_task", "data": {"title": "SQL"}}]))
+
+        self.drop_response = True
+        with self.assertRaises(BackendUnavailable):
+            await self.ingress.handle(self.update(1), handler)
+        await self.open_ingress().handle(self.update(1), handler)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.calls[0]["request_id"], self.calls[1]["request_id"])
+        self.assertFalse(store.claim_stt((13, 19, 1)))
+
+        async def expired(session):
+            self.clock += 48 * 3600
+            self.assertFalse(session.claim_stt())
+
+        await self.ingress.handle(self.update(2), expired)
+
+    async def test_voice_settings_lost_put_requires_full_match(self):
+        from app.telegram.client import BackendClient, BackendUnavailable
+        from app.telegram.ingress import Ingress, Intent
+        from app.telegram.state import Store
+
+        config = dict(enabled=True, model="nova-3", language="ru", timeout_seconds=30, max_seconds=90)
+        tag = '"' + "a" * 64 + '"'
+        for uid, (current, status) in enumerate(((dict(config, version=2), 200), (config, 412),
+                                                (dict(config, version=3, language="en"), 412))):
+            calls = []
+
+            def backend(request):
+                calls.append(request)
+                if request.method == "GET":
+                    return httpx.Response(200, json=current)
+                if len(calls) == 1:
+                    raise httpx.ReadError("lost PUT response", request=request)
+                return httpx.Response(412)
+
+            client = BackendClient("http://api:8000", "synthetic-token", transport=httpx.MockTransport(backend))
+            self.addAsyncCleanup(client.close)
+
+            async def save(session):
+                return await session.execute(Intent.voice_settings(config, tag))
+
+            with self.assertRaises(BackendUnavailable):
+                await Ingress(self.owner, Store(self.path), client).handle(self.update(uid), save)
+            result = await Ingress(self.owner, Store(self.path), client).handle(self.update(uid))
+            self.assertEqual(result.value.status_code, status)
+            self.assertEqual([request.method for request in calls], ["PUT", "PUT", "GET"])
+            self.assertEqual([request.headers["If-Match"] for request in calls[:2]], [tag, tag])
+
     async def test_untrusted_update_never_opens_store_or_calls_handler(self):
         async def handler(session):
             self.fail("untrusted handler invoked")

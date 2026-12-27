@@ -89,6 +89,9 @@ function Assert-LocalConfig {
     }
     if ($Telegram) {
         Assert-ProjectVolume $config $services.telegram 'telegram_state' '/state'
+        if ($services.telegram.volumes.Count -ne 1 -or $services.telegram.gpus) {
+            throw 'Telegram only needs the state mount. Remove obsolete model or GPU overrides.'
+        }
         $bot = $services.telegram.environment
         if ($bot.TELEGRAM_BOT_TOKEN -cnotmatch '^[0-9]{6,16}:[A-Za-z0-9_-]{20,}$' -or
             $bot.TELEGRAM_OWNER_ID -notmatch '^[1-9][0-9]{0,15}$' -or $bot.TELEGRAM_CHAT_ID -notmatch '^[1-9][0-9]{0,15}$') {
@@ -96,10 +99,6 @@ function Assert-LocalConfig {
         }
         if ($bot.LIFEOS_API_URL -cne 'http://api:8000' -or $bot.LIFEOS_OWNER_TOKEN -cne $api.LIFEOS_OWNER_TOKEN -or
             ($bot.PSObject.Properties.Name -match '^POSTGRES_')) { throw 'Telegram must use the internal owner API.' }
-        if ($bot.TELEGRAM_STT_PROVIDER -cnotin @('off','whisper') -or
-            ($bot.TELEGRAM_STT_PROVIDER -ceq 'whisper' -and $services.telegram.build.args.LIFEOS_TELEGRAM_WITH_WHISPER -ne '1')) {
-            throw 'Select off or build the optional Whisper dependencies before enabling speech recognition.'
-        }
     }
 }
 

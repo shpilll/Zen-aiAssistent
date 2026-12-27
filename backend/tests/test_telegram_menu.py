@@ -19,6 +19,30 @@ class MenuTests(unittest.IsolatedAsyncioTestCase):
         self.send_file = AsyncMock()
         self.menu = Menu(self.send, self.send_file, clock=lambda: datetime(2026, 12, 21, 21, tzinfo=UTC))
 
+    async def test_voice_settings_only_exact_text_can_prepare_a_change(self):
+        config = dict(enabled=False, model='nova-3', language='ru', timeout_seconds=30, max_seconds=90)
+        tag = '"' + 'a' * 64 + '"'
+        self.api.read.return_value = httpx.Response(200, json=dict(config, version=1), headers={'etag': tag})
+        await self.menu.text('/voice', self.session)
+        self.assertIn('Deepgram', self.send.await_args.args[0])
+        for bad in ('enabled yes', 'model nova-2', 'language xx', 'timeout_seconds 91', 'max_seconds 0',
+                    'enabled on please', 'version 3', 'api_key fake'):
+            await self.menu.text('/voice ' + bad, self.session)
+        self.api.assistant.assert_not_awaited()
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'ok'})
+        await self.menu.converse('/voice enabled on', self.session, voice=True)
+        self.session.issue.assert_not_called()
+        for key, raw, expected in (('enabled', 'on', True), ('language', 'uk', 'uk'),
+                                   ('model', 'nova-3-general', 'nova-3-general'),
+                                   ('timeout_seconds', '15', 15), ('max_seconds', '60', 60)):
+            await self.menu.text(f'/voice {key} {raw}', self.session)
+            intent = json.loads(self.session.issue.call_args.args[0]._encoded)
+            self.assertEqual(intent, dict(method='PUT', path='/api/voice/settings',
+                                          body={**config, key: expected}, if_match=tag))
+            self.assertIn('Deepgram', self.send.await_args.args[0])
+            self.assertIn('LLM', self.send.await_args.args[0])
+        self.session.execute.assert_not_awaited()
+
     async def test_manual_task_command_never_calls_model(self):
         await self.menu.text('/add Подготовиться к собеседованию', self.session)
         self.api.assistant.assert_not_called()

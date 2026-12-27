@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from app import latency
+from app.voice_settings import VoiceSettingsView
 from app.telegram.client import BackendUnavailable
 from app.telegram.conversation import (
     AmbiguousHour, Interaction, MOVE, TODAY_TASKS, dated_task, deadline, is_new_request, local_date,
@@ -55,6 +56,7 @@ _COMMAND_HELP = ('Дополнительные команды LifeOS\n\n'
          '/timer start ID или /timer stop — таймер\n'
          '/export набор начало конец формат — файл\n'
          '/inbox — уведомления, /schedule — расписание, /notify on или off — доставка\n'
+         '/voice — голосовой ввод через Deepgram\n'
          '/ai режим сообщение — auto, conversation, query или command')
 
 
@@ -152,6 +154,8 @@ class Menu:
         if not text.startswith('/'):
             return await self.converse(text, session)
         command, _, params = text.partition(' ')
+        if command == '/voice':
+            return await self.voice(session, params)
         command = command.split('@', 1)[0].lower()
         if command in {'/start', '/menu', '/help'}:
             self._clear(session)
@@ -701,6 +705,42 @@ class Menu:
             window = f" {query['start_date']} {query['end_date']}" if 'start_date' in query else ''
             await self.send(f'Следующая страница: /export {dataset}{window} {format} offset={next_page}')
 
+    async def voice(self, session, params):
+        response = await self._read(session, '/api/voice/settings')
+        try:
+            config = VoiceSettingsView.model_validate_json(response.content).model_dump(exclude={'version'})
+            tag = response.headers['etag']
+        except (ValueError, KeyError):
+            raise MenuInputError('Не удалось получить настройки голоса. Повторите позже.') from None
+        notice = ('При включении бот отправляет аудио в Deepgram. Если используется LLM, '
+                  'текст запроса может уйти и поставщику LLM.')
+        usage = ('/voice enabled on или /voice enabled off\n/voice language ru (ru, en, uk)\n'
+                 '/voice model nova-3 (или nova-3-general)\n/voice timeout_seconds 30\n'
+                 '/voice max_seconds 60\nОба лимита — от 1 до 90 секунд.')
+        if not params:
+            return await self.send(f'Голосовой ввод\n{_pretty(config)}\n{notice}\n\n{usage}')
+        key, _, raw = params.partition(' ')
+        if key not in config:
+            raise MenuInputError(usage)
+        if key == 'enabled':
+            config[key] = {'on': True, 'off': False}.get(raw)
+        elif key in {'timeout_seconds', 'max_seconds'} and re.fullmatch(r'[1-9][0-9]?', raw):
+            config[key] = int(raw)
+        else:
+            config[key] = raw
+        try:
+            intent = Intent.voice_settings(config, tag)
+        except ValueError:
+            raise MenuInputError(usage) from None
+        self._clear(session)
+        # Revoke any previous card, including one issued before a restart.
+        group = 'voice_settings'
+        session.invalidate(group)
+        self.interaction.set('voice_settings', group=group)
+        await self._buttons(session, f'Применить настройки голоса?\n{_pretty(config)}\n{notice}', [
+            ('Подтвердить', intent), ('Отменить', UiAction('cancel')),
+        ], group=group)
+
     async def schedule(self, session, params):
         response = await self._read(session, '/api/automation/settings')
         settings = {key: value for key, value in response.json().items() if key != 'version'}
@@ -736,6 +776,8 @@ class Menu:
         await self.assistant(text, session, mode=mode)
 
     async def assistant(self, text, session, *, mode='auto', voice=False):
+        if text.lstrip().casefold().startswith('/voice'):
+            return await self.send('Настройки голоса доступны только по прямой текстовой команде /voice.')
         state = self.interaction
         current = state.active()
         continuation = state.data if current == 'clarification' else None

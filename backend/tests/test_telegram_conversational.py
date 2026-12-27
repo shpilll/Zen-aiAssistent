@@ -26,6 +26,14 @@ class ConversationalMenuTests(unittest.IsolatedAsyncioTestCase):
     def action(self):
         return json.loads(self.session.issue.call_args.args[0]._encoded)['body']['actions'][0]
 
+    async def test_spoken_settings_are_never_commands_or_model_input(self):
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer'})
+        await self.menu.converse('/voice enabled on', self.session, voice=True)
+        self.api.assistant.assert_not_awaited()
+        self.api.read.assert_not_awaited()
+        self.session.issue.assert_not_called()
+        self.session.execute.assert_not_awaited()
+
     async def test_spoken_evening_with_truncated_endings_has_one_exact_deadline(self):
         self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
         for phrase in ('Создая задачу купить продукты после завтра в 8 вечер.',

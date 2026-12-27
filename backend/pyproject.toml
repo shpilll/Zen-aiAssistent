@@ -25,4 +25,3 @@ include = ["app*"]
 
 [project.optional-dependencies]
 telegram = ["aiogram>=3.26,<4", "av>=16,<18"]
-telegram-voice = ["faster-whisper>=1.2,<2"]

@@ -16,17 +16,22 @@ from app.telegram.ingress import Ingress, OwnerIdentity, Update
 from app.telegram.menu import MENU_LABELS, Menu, MenuInputError, limit_text
 from app.telegram.state import Store, StoreFull
 from app.telegram.voice import VoiceError, VoiceInput, VoiceProcessor
-from app.telegram.whisper import WhisperProvider
+from app.telegram.deepgram import DeepgramClient
+from app.voice_settings import VoiceSettingsView
 
 
 _LOG = logging.getLogger(__name__)
 _UNCERTAIN = 'Не удалось подтвердить результат. Проверьте текущие данные в меню перед повтором.'
 _VOICE_ERRORS = {
-    'disabled': 'Голосовой ввод выключен. Напишите сообщение текстом.',
-    'limit': 'Аудио превышает лимит 90 секунд или 2 МиБ.',
+    'disabled': 'Голосовой ввод выключен. Проверьте /voice или напишите текстом.',
+    'auth': 'Проверьте DEEPGRAM_API_KEY в приватном env бота. Пока напишите текстом.',
+    'credit': 'Deepgram не принял запрос из-за баланса. Напишите текстом.',
+    'rate_limit': 'Лимит запросов Deepgram. Попробуйте позже или напишите текстом.',
+    'uncertain': 'Результат распознавания неизвестен. Пришлите новую запись или напишите текстом.',
+    'limit': 'Превышен лимит. Проверьте /voice, сократите запись до 2 МиБ или напишите текстом.',
     'busy': 'Предыдущее аудио ещё обрабатывается.',
     'timeout': 'Время распознавания истекло. Попробуйте короткое сообщение или текст.',
-    'empty': 'В аудио не удалось распознать речь. Повторите запись чуть медленнее или напишите запрос.',
+    'empty': 'В аудио не удалось распознать речь. Повторите запись или напишите текстом.',
     'unavailable': 'Распознавание сейчас недоступно. Напишите сообщение текстом.',
 }
 
@@ -139,7 +144,17 @@ class TelegramRunner:
                                                                 timeout=20))
 
         try:
-            text = await self.voice.process(meta, download)
+            if self.voice is None or self.voice.client is None:
+                latency.voice_failure('auth')
+                raise VoiceError('auth')
+            response = await session.read('/api/voice/settings')
+            if response.status_code != 200:
+                raise BackendUnavailable()
+            config = VoiceSettingsView.model_validate_json(response.content)
+            text = await self.voice.process(meta, download, config=config, claim=session.claim_stt)
+        except (BackendUnavailable, ValueError):
+            latency.voice_failure('unavailable')
+            return await menu.send(_VOICE_ERRORS['unavailable'], menu=True)
         except VoiceError as error:
             return await menu.send(_VOICE_ERRORS.get(str(error), _VOICE_ERRORS['unavailable']), menu=True)
         await menu.converse(text, session, voice=True)
@@ -235,7 +250,7 @@ class TelegramRunner:
         if outcome.status == 'unauthorized':
             return
         if outcome.status == 'uncertain' and not event.callback_query:
-            await send(_UNCERTAIN)
+            await send(_VOICE_ERRORS['uncertain'] if raw.message.voice is not None else _UNCERTAIN)
             return
         result = outcome.value if outcome.status == 'handled' else None
         if event.callback_query:
@@ -264,6 +279,11 @@ class TelegramRunner:
                         review = self.interaction.data
                         self.interaction.clear()
                     await menu.receipt(None, result, actions=outcome.command_actions, review=review)
+                elif body.keys() == VoiceSettingsView.model_fields.keys():
+                    if self.interaction.kind == 'voice_settings':
+                        self.interaction.clear()
+                    state = 'включён' if body['enabled'] else 'выключен'
+                    await send(f'Настройки сохранены. Голосовой ввод {state}.')
                 elif body.get('status') in {'approved', 'rejected'}:
                     await send('Предложение подтверждено.' if body['status'] == 'approved' else 'Предложение отклонено.')
                 elif not event.callback_query:
@@ -323,10 +343,6 @@ async def _run():
     identity = OwnerIdentity.from_config(os.getenv('TELEGRAM_OWNER_ID', ''), os.getenv('TELEGRAM_CHAT_ID', ''))
     token = os.getenv('TELEGRAM_BOT_TOKEN', '')
     state_dir = Path(os.getenv('TELEGRAM_STATE_DIR', '/state'))
-    provider = os.getenv('TELEGRAM_STT_PROVIDER', 'off')
-    model = os.getenv('TELEGRAM_STT_MODEL', '')
-    whisper = WhisperProvider(Path(model)) if provider == 'whisper' and model else None
-    voice = VoiceProcessor(whisper)
     bot = Bot(token)
     backend = BackendClient(os.getenv('LIFEOS_API_URL', 'http://api:8000'), os.getenv('LIFEOS_OWNER_TOKEN', ''))
     root = asyncio.current_task()
@@ -334,7 +350,12 @@ async def _run():
     for signum in (signal.SIGINT, signal.SIGTERM):
         with suppress(NotImplementedError):
             loop.add_signal_handler(signum, root.cancel)
+    client = None
     try:
+        if key := os.getenv('DEEPGRAM_API_KEY'):
+            with suppress(ValueError):
+                client = DeepgramClient(key)
+        voice = VoiceProcessor(client)
         state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
         db = state_dir / f'{bot.id}-{identity.user_id}-{identity.chat_id}.sqlite3'
         preferences = Store(db)
@@ -351,8 +372,8 @@ async def _run():
             tasks.create_task(runner.deliver(outbox))
     finally:
         try:
-            if whisper is not None:
-                await whisper.aclose()
+            if client is not None:
+                await client.aclose()
         finally:
             try:
                 await backend.close()
