@@ -7,7 +7,7 @@
 3. Configure the [Telegram bot, owner ID and private chat ID](phase7.md#set-up-the-bot). Add `-Telegram` when starting. Run only one poller per token.
 4. With the LLM key blank, use `/start`, `/add`, `/tasks`, `/status`, and `/timer` in the private chat. Inspect the same records in authenticated [Swagger](http://127.0.0.1:8000/docs). The calendar command `/today` requires the time zone in step 8.
 5. Add an OpenRouter key when ready for model-assisted actions. Choose `openrouter/free` or an explicit chat ID ending in `:free`. Choose a `:free` embedding model that returns 1,536 dimensions and supports the configured index. Availability and rate limits vary. The launcher checks the free-model selection. [Free router](https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground)
-6. To enable Russian voice input, follow the [local Whisper setup](phase7.md#optional-voice-input). Pass its Compose override to `Start` with `-OverrideFile`. CPU with int8 computation is the default for this profile.
+6. Follow the [optional Deepgram setup](phase7.md#optional-voice-input) for Russian voice input. Keep the key only in the private deployment file. Recreate Telegram after changing credentials.
 7. Create your areas, priorities, and links in `/api/categories`, `/api/goals`, and `/api/projects`. The [owner API](core.md) describes link and confirmation rules.
 8. Set your IANA timezone through the versioned `/api/schedule/settings` endpoint, then check `/today` in Telegram. This determines calendar days, reminders, and report boundaries. [Scheduling API](phase3.md)
 9. Choose the [automation schedule](phase6.md), then start with `-Automation`. Check `/schedule` and enable automation explicitly when ready.
@@ -24,14 +24,14 @@ Use the same `-ProjectName`, `-EnvFile`, and applicable `-OverrideFile` on every
 | Containers and dependency readiness | `-Action Status`, `/health/live`, `/health/ready`, and PostgreSQL's container health. The API readiness check includes database access and pgvector. |
 | Logs and errors | `-Action Logs`. API access logs are disabled. The bot reports safe summaries for Telegram, provider, and STT failures. Review messages in the private chat. |
 | Automation and reminders | Owner GET `/api/automation/jobs`, `/api/notifications`, and `/api/automation/settings`, or Telegram `/inbox` and `/schedule`. |
-| CPU, RAM, and images | `-Action Resources` gives a Docker stats snapshot and image sizes. Use Docker Desktop or `docker system df` for overall usage. Whisper can add burst CPU/RAM during a transcription. |
+| CPU, RAM, and images | `-Action Resources` gives a Docker stats snapshot and image sizes. Use Docker Desktop or `docker system df` for overall usage. |
 | Backup freshness | Check the newest published snapshot's manifest and last successful Task Scheduler run. Verify it by rehearsing a restore. |
 
 Docker rotates each service log at `LIFEOS_LOG_MAX_SIZE` and retains `LIFEOS_LOG_MAX_FILES`. Defaults are `10m` and `3`. API and worker containers are project-local, and the API's published port is loopback-only. After sleep or shutdown, the existing worker rechecks schedule windows, expires stale occurrences, and uses durable deduplication. [Docker log rotation](https://docs.docker.com/engine/logging/drivers/json-file/) · [Automation timing and retries](phase6.md#run-the-worker)
 
 ## Backup and recovery
 
-Use PowerShell 7.3 or later and an existing private directory outside the repository, under a path controlled by your account. The snapshot contains personal data even when it excludes configuration secrets. Protect it with local account permissions and encrypted storage when taking it off the PC. Keep the actual env file, optional Compose overrides, and local model files in separately protected storage. `deployment.json` preserves portable settings. Supply secret values separately on the new machine. Clear shell overrides when the deployment file should supply all settings.
+Use PowerShell 7.3 or later and an existing private directory outside the repository, under a path controlled by your account. The snapshot contains personal data even when it excludes configuration secrets. Protect it with local account permissions and encrypted storage when taking it off the PC. Keep the actual env file, and optional Compose overrides in separately protected storage. `deployment.json` preserves portable settings. Supply secret values separately on the new machine. Clear shell overrides when the deployment file should supply all settings.
 
 ```powershell
 pwsh -File ops/backup.ps1 -ProjectName lifeos-local -EnvFile $envFile -BackupRoot $backupRoot -Keep 7
@@ -78,3 +78,11 @@ Keep the pilot notes in a private file. Track the date, action, expected result,
 | At the end | Compare weekly analytics with the week's notes. Review duplicate or stale notices, latency, CPU/RAM, backup freshness, and usability. Decide which issues need fixing before daily use. |
 
 Track technical verification, first live deployment, and completion of seven actual days as three separate milestones. See [Phase 8 verification](phase8-verification.md) for the recorded release gates.
+
+## Voice upgrade and recovery
+
+Before moving from schema `0020_scheduled_plan_proposals`, pin the running images and protect the old Compose files, deployment profile and model files separately. Stop writers, keep PostgreSQL running, then back up both stores and rehearse the restore in isolation. Keep the old data volumes intact. Remove obsolete speech variables and model or GPU overrides from the active launch configuration, including startup shortcuts. Preserve the network override, project name, owner, bot identity and service profiles.
+
+Validate and start the updated installation. Verify revision `0021_voice_settings`, readiness, a known task, a single poller and disabled voice. The first use of existing Telegram state extends receipts with an attempt flag. Existing local speech preferences grant no permission to transmit audio. A restored **new** database can already contain consent. Review owner settings before connecting a restored bot.
+
+For rollback stop writers, protect a fresh snapshot of the new state and reconcile intervening writes with the owner. Restore the pre-upgrade snapshot in a fresh recovery project using the matching old images, launcher and private profile. Check the old revision, tasks and SQLite state before switching ports and starting one poller. Do not start the old API against revision 0021 or overwrite the active database.

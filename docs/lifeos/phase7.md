@@ -31,26 +31,34 @@ Exports follow the [Phase 6 data and date rules](phase6.md#export). The bot send
 
 For proactive delivery, set the timezone in `/api/schedule/settings` and run the [Phase 6 automation worker](phase6.md#run-the-worker). `/schedule` displays the current automation settings. For example, `/schedule morning_time 08:30` sets the morning time and `/schedule enabled on` enables the automation. `/notify on` enables Telegram delivery and `/notify off` pauses new delivery claims. A send already in flight can finish. Delivery uses lease-fenced acknowledgments and can repeat a Telegram message after a lost acknowledgment. The original task, plan, or report remains the same.
 
+<a id="optional-cuda-mode"></a>
+
 ## Optional voice input
 
-The text image works with `TELEGRAM_STT_PROVIDER=off`. For local Russian recognition, prepare a multilingual faster-whisper model folder and set `LIFEOS_TELEGRAM_WITH_WHISPER=1` and `TELEGRAM_STT_PROVIDER=whisper`. The [multilingual small model](https://huggingface.co/Systran/faster-whisper-small) preserved more task names, dates and times in the synthetic comparison. The [multilingual base model](https://huggingface.co/Systran/faster-whisper-base) answered faster. Mount the selected folder at `/models/whisper` in an optional Compose override. The container runs as UID `10001`, which needs read access. [Model comparison](phase8-1-verification.md#local-speech-benchmark)
+Voice is off on both new and upgraded installations. Text commands work without a Deepgram key. The only speech service is Deepgram Nova-3. Check credit, applicable rates, payment limits and auto-reload in the provider console before enabling it. LifeOS never configures billing. A request can consume credit even if its response is lost.
 
-```yaml
-services:
-  telegram:
-    volumes:
-      - type: bind
-        source: /absolute/path/to/whisper-model
-        target: /models/whisper
-        read_only: true
-```
+1. Restrict the deployment file outside Git to your account. Set `DEEPGRAM_API_KEY` there and recreate the Telegram service with the same project and profiles. Only the bot receives this secret. Keep it out of chat, API requests to LifeOS, screenshots and command lines. Rotate a disclosed key in the provider console and replace it in this file.
+2. In your authorized private chat, send `/voice` to inspect settings. Read the disclosure and confirm `/voice enabled on` with the button. Use `/voice enabled off` and confirm to stop subsequent uploads. Disabling does not recall a request already sent.
+3. Use a typed command for each change and review the new settings before confirming. Reopen settings after a conflicting edit. A spoken command cannot opt in.
 
-Run `docker compose -f compose.yaml -f compose.voice.yaml --profile telegram up --build -d telegram`. The default image uses CPU int8 with two threads. The process handles one voice message at a time, with a 2 MiB download cap, 90 seconds of decoded audio, a 25-second download deadline, and a 90-second transcription deadline. The temporary audio lives in the bot's `/tmp` memory mount and is removed after processing. Transcripts use the assistant text path. [faster-whisper documentation](https://github.com/SYSTRAN/faster-whisper)
+| Field | Default | Allowed values | Example |
+| --- | --- | --- | --- |
+| enabled | false | boolean | `/voice enabled on` |
+| model | nova-3 | nova-3, nova-3-general | `/voice model nova-3` |
+| language | ru | ru, en, uk | `/voice language ru` |
+| timeout_seconds | 30 | integer 1–90 | `/voice timeout_seconds 30` |
+| max_seconds | 90 | integer 1–90 | `/voice max_seconds 60` |
 
-The first valid clip starts a local subprocess and loads the model. Subsequent requests reuse that model until the bot stops or the worker fails. A timeout ends the worker. The next voice request loads a fresh model. No automatic replay occurs. Restart the Telegram service after replacing model files. Allow memory for the resident model even when idle. See [Phase 8.5a measurements](phase8-5a-verification.md).
+The authenticated owner can also GET `/api/voice/settings` and PUT all five fields with that exact strong ETag in `If-Match`. Omit the read-only version. Missing and stale preconditions return 428 and 412 respectively. Unknown fields are rejected. PUT applies directly, including consent to external processing when enabled. The API neither stores nor reveals the key. An enabled setting alone does not establish key availability.
 
-### Optional CUDA mode
+### Data and failure handling
 
-Use the same model mount and project. On a host with a compatible NVIDIA driver, GPU access in Docker and Compose support for `gpus`, append `-f compose.cuda.yaml` after the voice override. With the Windows launcher, append the path to `compose.cuda.yaml` to the existing `-OverrideFile` array for Validate, Start and Status. Rebuild on every mode change. Keep a single poller for the token.
+The bot checks the sender and chat, configuration and declared size before downloading. It limits the download to 2 MiB and 25 seconds, checks the single Ogg/Opus stream and counts decoded samples locally. It POSTs the original bytes to the [global pre-recorded endpoint](https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded) with Smart Format, numerals and `mip_opt_out=true`. No regional processing guarantee is assumed. See [Deepgram data use](https://developers.deepgram.com/trust-security/your-data) and [model improvement terms](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program). Usage metadata remains with the provider. Check the flag in Console → Usage → Logs and monitor actual credit there.
 
-The overlay enables Whisper, adds the CUDA 12 cuBLAS runtime to the Telegram image only and sets `TELEGRAM_STT_DEVICE=cuda`. It requests int8 using the same weights and decoding settings. Verify actual device support with a voice request. A GPU error leaves manual commands available and reports speech as unavailable. To return to CPU, remove the CUDA override and rebuild with the original voice settings. CPU needs no NVIDIA runtime.
+LifeOS keeps audio in memory and does not archive ordinary transcripts. Telegram retains messages according to its own policy. Recognized text (up to 4,000 characters) follows the usual assistant path, which can include an external LLM. Temporary clarifications, proposed task fields, confirmation records and explicitly approved writes follow their normal retention rules. Verify names, day, time and title before approval.
+
+Use the inline cancel button or the reply keyboard’s Отмена to discard a consent card. After a restart, /start, /menu and /help also invalidate it.
+
+The bot records a durable attempt immediately before sending. Within the 48-hour receipt window, replay of the same update cannot resubmit the audio. A crash between the mark and the POST may require a new message. Existing write intents retain their request IDs. After an uncertain response check pending actions before sending again. For silence or an invalid clip, send a shorter recording or type. For timeout, rate limit or unavailable service use text or try later. Check credentials and credit for authorization or balance errors. There is no automatic retry or alternative speech service.
+
+Use `LIFEOS_LATENCY` to distinguish download, validation, provider HTTP and total latency. Nested intervals overlap. Usage estimates from audio duration cannot replace billing data. See [upgrade and recovery](local-operations.md#voice-upgrade-and-recovery).

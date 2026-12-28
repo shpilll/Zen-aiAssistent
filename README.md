@@ -10,7 +10,7 @@ The first stable release, `v1.0.0`, passed live acceptance on Windows with Docke
 - Ask about tasks or indexed notes and documents, or ask the assistant to prepare an action for review. Explicit commands save information to long-term memory.
 - Track actual activity with a timer, keep study and review records, and inspect daily, weekly, or monthly analytics.
 - Schedule local-time drafts, reminders, adaptation proposals, and reviews. Browse the inbox and export JSON, CSV, or Markdown.
-- Use Telegram commands without a model key. Optional Russian voice input uses local Whisper.
+- Use Telegram commands without a model key. Voice input is off by default. Enabling it sends recordings to Deepgram Nova-3.
 
 ## Architecture and stack
 
@@ -23,7 +23,7 @@ flowchart LR
     Indexer --> Postgres
     Automation --> Postgres
     Telegram --> SQLite[(adapter state)]
-    Telegram -->|optional voice| Whisper[local faster-whisper]
+    Telegram -->|opt-in Ogg/Opus| Deepgram[Nova-3]
     FastAPI -->|optional inference| OpenRouter
     Indexer -->|optional embeddings| OpenRouter
 ```
@@ -58,7 +58,7 @@ Open [Swagger](http://127.0.0.1:8000/docs) with username `owner` and the owner t
 - Create a bot with BotFather. Enter `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`, and `TELEGRAM_CHAT_ID`, then add `-Telegram` to the launch command. Send `/start` in the allowed private chat. [Telegram setup](docs/lifeos/phase7.md#set-up-the-bot)
 - Use the persistent menu for today, tasks, task creation and the calendar. You can also type or speak a request in Russian and review the proposed action before applying it. [Telegram workflows](docs/lifeos/phase7.md#use-lifeos-from-telegram)
 - Add `OPENROUTER_API_KEY` for inference. Use `openrouter/free` or a named `:free` chat model and a compatible `:free` embedding model. The local launcher validates this selection. [Free model router](https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground)
-- Enable local Whisper by building the optional dependencies and mounting a multilingual model folder. [Voice setup](docs/lifeos/phase7.md#optional-voice-input)
+- For voice, set `DEEPGRAM_API_KEY` in the private deployment file, recreate the bot and confirm `/voice enabled on`. Check your Deepgram credit first. The bot requests exclusion from model improvement. The resulting text follows the same assistant path as typed input. [Voice setup](docs/lifeos/phase7.md#optional-voice-input)
 - Set the owner timezone and choose a schedule before starting the `-Automation` profile. Enable Telegram delivery separately with `/notify on`. [Automation setup](docs/lifeos/phase6.md#run-the-worker)
 
 | Telegram command | Use |
