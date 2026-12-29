@@ -60,6 +60,19 @@ class ConversationalMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.action()['data'], {'title': 'Макет', 'due_at': '2026-12-30T15:00:00+07:00'})
         self.session.execute.assert_not_awaited()
 
+    async def test_negated_or_competing_deadlines_use_assistant(self):
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
+        for phrase in ('Создай задачу Макет не завтра в 19:00',
+                       'Пожалуйста, создай задачу Макет завтра в 15 — послезавтра в 19 часов',
+                       'Создай задачу Макет завтра в 15 — послезавтра в 19:00'):
+            for voice in (False, True):
+                with self.subTest(phrase=phrase, voice=voice):
+                    self.api.assistant.reset_mock()
+                    await self.menu.converse(phrase, self.session, voice=voice)
+                    self.api.assistant.assert_awaited_once_with(phrase, mode='auto')
+        self.session.issue.assert_not_called()
+        self.session.execute.assert_not_awaited()
+
     async def test_single_voice_task_keeps_title_punctuation_and_conjunction(self):
         self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
         await self.menu.converse('Создай задачу Купить хлеб, сыр и молоко завтра в 19:00', self.session, voice=True)

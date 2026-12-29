@@ -47,6 +47,7 @@ _VOICE_RELATIVE = re.compile(
 _INFINITIVE = re.compile(r'[а-яё]+(?:ть|ти|чь)(?:ся|сь)?', re.IGNORECASE)
 _LIST_BREAK = re.compile(r'[,;:!?./\n]|\b(?:и|или|а|затем|потом|также|ещё|еще)\b', re.IGNORECASE)
 TASK_DATE = re.compile(rf'(?<!\S)(?:(?:в|на)\s+)?(?:{_DAY})(?:\s+(?:(?:в|к)\s+)?{_HOUR})?$', re.IGNORECASE)
+_CONFLICTING_DEADLINE = re.compile(rf'\b(?:{_DAY})\b|\bне[\s,]*$', re.IGNORECASE)
 MOVE = re.compile(r'^(?:перенеси\s+(?:(?:е[её]|задачу|срок)\s+)?(?:на\s+)?|на\s+)(.+)$', re.IGNORECASE)
 TODAY_TASKS = re.compile(
     r'(?:(?:какие|покажи|покажите|назови|выведи)\s+(?:у меня\s+|мои\s+)?'
@@ -74,6 +75,9 @@ def dated_task(text: str, *, voice: bool) -> tuple[str | None, str] | None:
     if not when:
         return None
     title = request[:when.start()].strip()
+    # A previous date or a negated final date makes the trailing match unsafe in either mode.
+    if _CONFLICTING_DEADLINE.search(title):
+        return None
     if spoken:
         title, due_clause = _DUE_SUFFIX.subn('', title)
         title, named = _TITLE_PREFIX.subn('', title)
@@ -82,8 +86,7 @@ def dated_task(text: str, *, voice: bool) -> tuple[str | None, str] | None:
             return None
         # Keep the expanded grammar narrow without rejecting established titles like "хлеб и молоко".
         expanded = clock_unit or spoken['polite'] or spoken['owner'] or due_clause or named
-        if expanded and (_LIST_BREAK.search(title) or TASK_DATE.search(title)
-                         or re.search(r'\b(?:не|нет|отмена|но)\b', title, re.IGNORECASE)):
+        if expanded and (_LIST_BREAK.search(title) or re.search(r'\b(?:не|нет|отмена|но)\b', title, re.IGNORECASE)):
             return None
     title = title.strip('«»"')
     if spoken and spoken['ending'].casefold() == 'и':
