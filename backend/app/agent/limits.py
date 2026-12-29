@@ -17,7 +17,7 @@ class AgentLimits:
     tool_records: int = 50
     rag_bytes: int = 6_000
     message_chars: int = 8_000
-    retries: int = 1
+    retries: int = 0
     context_messages: int = 16
     context_ttl_seconds: float = 1_800
     context_sessions: int = 64
@@ -32,7 +32,7 @@ class AgentLimits:
                 maximum = {"tool_records": 50, "context_bytes": 1_048_576, "rag_bytes": 1_048_576,
                            "message_chars": 1_048_576}.get(field.name, 1_024)
                 valid = type(value) is int and minimum <= value <= maximum
-            if not valid:
+            if not valid or (field.name == "timeout_seconds" and value >= 50):
                 raise ValueError(f"Invalid LIFEOS_AGENT_{field.name.upper()}")
 
     @classmethod

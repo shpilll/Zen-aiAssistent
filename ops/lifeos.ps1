@@ -79,12 +79,19 @@ function Assert-LocalConfig {
             throw 'Application services must target the selected PostgreSQL service with matching credentials.'
         }
     }
+    $timeout = 0.0
+    if (![double]::TryParse($api.LIFEOS_AGENT_TIMEOUT_SECONDS, [Globalization.NumberStyles]::Float,
+            [Globalization.CultureInfo]::InvariantCulture, [ref]$timeout) -or !($timeout -gt 0 -and $timeout -lt 50)) {
+        throw 'Set LIFEOS_AGENT_TIMEOUT_SECONDS above zero and below the Telegram timeout of 50 seconds.'
+    }
+    $freeChatModels = @('openrouter/free', 'prime-intellect/intellect-4:free', 'z-ai/glm-5.3:free',
+        'liquid/lfm-3-1.7b:free', 'particle-ai/particle-1:free', 'nvidia/nemotron-3.5-super-vl:free')
     foreach ($name in @('api','indexer')) {
         $settings = $services.$name.environment
         if ($settings.OPENROUTER_API_KEY -and
-            (($settings.OPENROUTER_CHAT_MODEL -cne 'openrouter/free' -and $settings.OPENROUTER_CHAT_MODEL -cnotmatch '^[\w.-]+/[\w.-]+:free$') -or
+            (($settings.OPENROUTER_CHAT_MODEL -cnotin $freeChatModels) -or
              $settings.OPENROUTER_EMBEDDING_MODEL -cnotmatch '^[\w.-]+/[\w.-]+:free$')) {
-            throw 'Select openrouter/free or a :free chat model and a :free embedding model.'
+            throw 'Select a verified free chat model listed in README and a :free embedding model.'
         }
     }
     if ($Telegram) {

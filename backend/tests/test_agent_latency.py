@@ -7,6 +7,7 @@ import httpx
 
 from app import latency
 from app.agent import routes
+from app.agent.limits import AgentLimits
 from app.agent.service import agent_events
 from app.agent.tools import Tool
 from app.rag.providers import ProviderError
@@ -21,7 +22,8 @@ class AgentLatencyTests(unittest.IsolatedAsyncioTestCase):
                            {"tool_calls": [call("get_tasks", args)]}, {"content": "ok"})
             tools = {"get_tasks": Tool("read", EmptyArgs, lambda args, budget: [])}
             with latency.capture(0) as timing:
-                list(agent_events("secret", model, tools, [], mode="auto", clean=lambda value, **kw: value))
+                list(agent_events("secret", model, tools, [], mode="auto", clean=lambda value, **kw: value,
+                                  limits=AgentLimits(retries=1)))
             row = timing.summary(1)
             self.assertEqual((row["llm_count"], row["tool_count"]), expected)
             self.assertEqual(getattr(timing, "cycle_count", 0), expected[0] - 1)

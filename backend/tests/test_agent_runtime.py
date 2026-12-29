@@ -64,19 +64,44 @@ class RuntimeTests(unittest.TestCase):
                           config.context_messages, config.context_ttl_seconds, config.context_sessions),
                          (6, 12, 2.5, 65_536, 50, 6_000, 8_000, 0, 16, 1_800, 64))
         for key, value in (("CHAT_CALLS", "0"), ("TOOL_RECORDS", "51"), ("RETRIES", "-1"),
-                           ("TIMEOUT_SECONDS", "nan"), ("CONTEXT_SESSIONS", "1.5")):
+                           ("TIMEOUT_SECONDS", "nan"), ("TIMEOUT_SECONDS", "50"), ("CONTEXT_SESSIONS", "1.5")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "LIFEOS_AGENT_" + key):
                 type(config).from_env({"LIFEOS_AGENT_" + key: value})
+
+    def test_advanced_never_retries_uncertain_or_after_tool(self):
+        tools = {"get_tasks": Tool("read", EmptyArgs, lambda args, budget: [])}
+        for code, steps in (("transport", []), ("timeout", []),
+                            ("rate_limit", [{"tool_calls": [call("get_tasks")]}])):
+            model = Script(*steps, ProviderError("failed", code=code, retryable=True), {"content": "ok"})
+            result = list(agent_events("ask", model, tools, [], mode="auto", clean=lambda x, **kw: x,
+                                       limits=limits(retries=1)))[-1][1]
+            self.assertEqual(len(model.requests), len(steps) + 1)
+            self.assertEqual(result["error"]["code"], code)
+
+    def test_retry_cannot_restart_deadline(self):
+        clock = Clock()
+        attempts = []
+
+        class Busy:
+            def tool_turn(self, messages, tools, *, timeout):
+                attempts.append(timeout)
+                clock.now += 2
+                raise ProviderError("busy", code="rate_limit", retryable=True)
+
+        result = list(agent_events("ask", Busy(), {}, [], mode="auto", clean=str, clock=clock,
+                                   limits=limits(timeout_seconds=3, retries=2)))[-1][1]
+        self.assertEqual(attempts, [3, 1])
+        self.assertEqual(result["error"]["code"], "timeout")
 
     def test_retry_uses_the_same_call_budget_and_provider(self):
         first = ProviderError("retryable", code="rate_limit", retryable=True)
         model = Script(first, {"content": "ok"})
-        self.assertEqual(run_agent("prompt", model, {}, limits=limits(chat_calls=2))["answer"], "ok")
+        self.assertEqual(run_agent("prompt", model, {}, limits=limits(chat_calls=2, retries=1))["answer"], "ok")
         self.assertEqual(len(model.requests), 2)
 
         model = Script(first, {"content": "ok"})
         with self.assertRaises(ProviderError) as failure:
-            run_agent("prompt", model, {}, limits=limits(chat_calls=1))
+            run_agent("prompt", model, {}, limits=limits(chat_calls=1, retries=1))
         self.assertEqual(failure.exception.code, "call_limit")
         self.assertEqual(len(model.requests), 1)
 
@@ -91,7 +116,8 @@ class RuntimeTests(unittest.TestCase):
     def test_stream_retries_only_before_output_and_closes_partial_stream(self):
         transient = ProviderError("retryable", code="transport", retryable=True)
         before = Script(transient, {"content": "done", "events": [("delta", "done")]})
-        self.assertEqual([kind for kind, _ in agent_events("ask", before, {}, [], stream=True)], ["delta", "result"])
+        events = agent_events("ask", before, {}, [], stream=True, limits=limits(retries=1))
+        self.assertEqual([kind for kind, _ in events], ["delta", "result"])
 
         class Partial:
             calls = 0
@@ -106,7 +132,7 @@ class RuntimeTests(unittest.TestCase):
                     self.closed = True
 
         after = Partial()
-        events = agent_events("ask", after, {}, [], stream=True)
+        events = agent_events("ask", after, {}, [], stream=True, limits=limits(retries=1))
         self.assertEqual(next(events), ("delta", "first"))
         with self.assertRaises(ProviderError):
             next(events)

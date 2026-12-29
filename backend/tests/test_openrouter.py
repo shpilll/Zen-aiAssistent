@@ -14,6 +14,37 @@ from app.rag.providers import ProviderError
 
 
 class OpenRouterTests(unittest.TestCase):
+    def test_free_only_deadline(self):
+        from app.agent.limits import AgentLimits
+        from app.agent.service import agent_events
+
+        for model, key, status, headers, retries, expected, posts in (
+            ("vendor/paid", "test", 429, {}, 0, "model_unavailable", 0),
+            ("unknown/model:free", "test", 429, {}, 0, "model_unavailable", 0),
+            ("openrouter/free", "", 429, {}, 0, "no_key", 0),
+            ("openrouter/free", "test", 429, {}, None, "rate_limit", 1),
+            ("openrouter/free", "test", 503, {}, None, "model_unavailable", 1),
+            ("openrouter/free", "test", 503, {"Retry-After": "60"}, 1, "model_unavailable", 1),
+            ("openrouter/free", "test", 404, {}, 1, "model_unavailable", 1),
+            ("openrouter/free", "test", 503, {}, 1, "model_unavailable", 2),
+        ):
+            requests = []
+
+            def handle(request):
+                requests.append(request)
+                return httpx.Response(status, headers=headers)
+
+            env = {"OPENROUTER_CHAT_MODEL": model, "OPENROUTER_API_KEY": key}
+            if retries is not None:
+                env["LIFEOS_AGENT_RETRIES"] = str(retries)
+            with self.subTest(env=env, status=status), patch.dict("os.environ", env, clear=True):
+                ai = OpenRouterProvider(agent_transport=httpx.MockTransport(handle))
+                self.addCleanup(ai.close)
+                result = list(agent_events("ask", ai, {}, [], mode="auto", clean=str,
+                                           limits=AgentLimits.from_env()))[-1][1]
+                self.assertEqual(len(requests), posts)
+                self.assertEqual(result["error"]["code"], expected)
+
     def setUp(self):
         with patch.dict("os.environ", {"OPENROUTER_API_KEY": "test"}, clear=True):
             self.ai = OpenRouterProvider()
