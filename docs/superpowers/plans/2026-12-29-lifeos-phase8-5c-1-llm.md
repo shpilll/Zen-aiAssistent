@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12+, httpx, FastAPI, aiogram, unittest, PostgreSQL, Docker Compose. Без новых сервисов.
 
-**Spec:** Мастер-план LifeOS v1.1 от 29.12.2026 §8.5c-1, [порядок](../../ROADMAP.md), [исходные замеры](../../lifeos/phase8-5a-deepgram-verification.md#owner-performance-acceptance), [контракт](../../lifeos/phase4.md). Статус — на согласовании.
+**Spec:** Мастер-план LifeOS v1.1 от 29.12.2026 §8.5c-1, [порядок](../../ROADMAP.md), [исходные замеры](../../lifeos/phase8-5a-deepgram-verification.md#owner-performance-acceptance), [контракт](../../lifeos/phase4.md). План утверждён. [Результаты и ограничения проверки](../../lifeos/phase8-5c-1-verification.md).
 
 ## Global Constraints
 

@@ -99,4 +99,4 @@ LLM time accounted for 89.8% of aggregate handler time. Manual commands and call
 
 ## Separate UX follow-up
 
-The owner reported slow replies. Check cancellation wording, punctuation, proper names and corrections separately. Timing logs cannot establish semantic correctness. The synthetic findings above are not owner-reported defects. Publication and the pilot remain pending.
+The owner reported slow replies. Check cancellation wording, punctuation, proper names and corrections separately. Timing logs cannot establish semantic correctness. The synthetic findings above are not owner-reported defects. Published to origin/dev at `d75f0bf`. The pilot remains separate.
