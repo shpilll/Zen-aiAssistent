@@ -57,6 +57,23 @@ class EmptyArgs(BaseModel):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_model_schema_omits_labels_but_retains_title_and_constraints(self):
+        from app.agent.preview import preview_tool
+        from app.agent.service import PREPARE
+
+        tool = preview_tool(None, None, None)
+        original = tool.arguments.model_json_schema()
+        model = Script({"content": "done"})
+        run_agent("ask", model, {PREPARE: tool})
+        parameters = model.requests[0][1][0]["function"]["parameters"]
+        self.assertNotIn("title", parameters.keys())
+        self.assertIn("title", parameters["$defs"]["TaskData"]["properties"])
+        for schema in [original, *original["$defs"].values()]:
+            schema.pop("title", None)
+            for field in schema.get("properties", {}).values():
+                field.pop("title", None)
+        self.assertEqual(parameters, original)
+
     def test_environment_settings_validate_and_default(self):
         config = type(limits()).from_env({"LIFEOS_AGENT_RETRIES": "0", "LIFEOS_AGENT_TIMEOUT_SECONDS": "2.5"})
         self.assertEqual((config.chat_calls, config.tool_calls, config.timeout_seconds, config.context_bytes,

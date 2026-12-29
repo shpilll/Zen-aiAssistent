@@ -26,6 +26,58 @@ class ConversationalMenuTests(unittest.IsolatedAsyncioTestCase):
     def action(self):
         return json.loads(self.session.issue.call_args.args[0]._encoded)['body']['actions'][0]
 
+    async def test_unambiguous_local_route(self):
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
+        for phrase in ('Создай задачу Проверить макет завтра в 19 часов.',
+                       'Пожалуйста, создай для меня задачу с названием Проверить макет и поставь срок на завтра в 19 часов.',
+                       'Добавь задачу Проверить макет завтра в 7 часов вечера.'):
+            with self.subTest(phrase=phrase):
+                await self.menu.converse(phrase, self.session, voice=True)
+                self.assertEqual(self.menu.interaction.kind, 'preview')
+                self.assertIn(phrase, self.send.await_args.args[0])
+                self.assertEqual(self.action(), {'operation': 'create_task', 'data': {
+                    'title': 'Проверить макет', 'due_at': '2026-12-29T19:00:00+07:00'}})
+                await self.menu.converse('Отмена', self.session, voice=True)
+                self.assertFalse(self.menu.interaction.active())
+        self.api.assistant.assert_not_awaited()
+        self.session.execute.assert_not_awaited()
+
+    async def test_voice_clock_requires_explicit_hour_and_single_request(self):
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
+        for phrase in ('Не создай задачу Макет завтра в 19 часов',
+                       'Создай задачу Макет не завтра в 19 часов',
+                       'Создай задачу Макет сегодня завтра в 19 часов',
+                       'Создай задачу Макет и покажи задачи завтра в 19:00',
+                       'Создай задачу Макет и покажи задачи завтра в 19 часов',
+                       'Создай задачу Макет завтра на 7 часов',
+                       'Покажи задачи и проекты', 'Покажи задачи Макет'):
+            await self.menu.converse(phrase, self.session, voice=True)
+            self.api.assistant.assert_awaited_with(phrase, mode='auto')
+        await self.menu.converse('Создай задачу Макет завтра в 7 часов', self.session, voice=True)
+        self.assertIn('07:00 или 19:00', self.send.await_args.args[0])
+        self.session.issue.assert_not_called()
+        await self.menu.converse('Поставь на послезавтра в 15 часов', self.session, voice=True)
+        self.assertEqual(self.action()['data'], {'title': 'Макет', 'due_at': '2026-12-30T15:00:00+07:00'})
+        self.session.execute.assert_not_awaited()
+
+    async def test_single_voice_task_keeps_title_punctuation_and_conjunction(self):
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
+        await self.menu.converse('Создай задачу Купить хлеб, сыр и молоко завтра в 19:00', self.session, voice=True)
+        self.api.assistant.assert_not_awaited()
+        self.assertEqual(self.action()['data']['title'], 'Купить хлеб, сыр и молоко')
+
+    async def test_exact_task_list_uses_menu(self):
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
+        rows = [{'id': i, 'title': title, 'status': 'todo', 'priority': 'normal'}
+                for i, title in enumerate(('Макет', 'Макет новый'), 1)]
+        self.api.read.side_effect = [self.api.read.return_value, httpx.Response(200, json=rows)]
+        await self.menu.converse('Покажи мои задачи.', self.session, voice=True)
+        self.api.assistant.assert_not_awaited()
+        buttons = [call.args[0] for call in self.session.issue_ui.call_args_list]
+        self.assertEqual([button.payload for button in buttons if button.kind == 'task_open'], ['1', '2'])
+        self.session.issue.assert_not_called()
+        self.session.execute.assert_not_awaited()
+
     async def test_spoken_settings_are_never_commands_or_model_input(self):
         self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer'})
         await self.menu.converse('/voice enabled on', self.session, voice=True)

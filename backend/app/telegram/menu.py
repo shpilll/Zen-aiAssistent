@@ -11,7 +11,7 @@ from app import latency
 from app.voice_settings import VoiceSettingsView
 from app.telegram.client import BackendUnavailable
 from app.telegram.conversation import (
-    AmbiguousHour, Interaction, MOVE, TODAY_TASKS, dated_task, deadline, is_new_request, local_date,
+    AmbiguousHour, Interaction, MOVE, TASK_LIST, TODAY_TASKS, dated_task, deadline, is_new_request, local_date,
 )
 from app.telegram.ingress import Intent, UiAction
 from app.telegram.notification_transport import notification_text
@@ -231,7 +231,8 @@ class Menu:
             self._clear(session)
             state.set('due', {'title': title} if title else {})
             return await self._manual_input(session, when, voice=voice, transcript=text)
-        if kind in {'due', 'dated_title', 'edit_due', 'preview_edit', 'clarification'} and is_new_request(text):
+        if (kind in {'due', 'dated_title', 'edit_due', 'preview_edit', 'clarification'}
+                and is_new_request(text, voice=voice)):
             self._clear(session)
             kind = ''
         if kind in {'title', 'dated_title', 'due', 'edit_due', 'edit_title'}:
@@ -242,6 +243,8 @@ class Menu:
             return await self._revise(session, move[1], voice=voice)
         if TODAY_TASKS.fullmatch(text.strip().rstrip('?!.,')):
             return await self._today_tasks(session)
+        if not kind and TASK_LIST.fullmatch(text.strip().rstrip('?!.,')):
+            return await self.callback(session, UiAction('tasks'))
         await self.assistant(text, session, voice=voice)
 
     async def _today_tasks(self, session):

@@ -28,8 +28,13 @@ _REQUEST = re.compile(
 DATE_TEXT = re.compile(rf'(?:(?:в|на)\s+)?(?P<day>{_DAY})(?:\s+(?:(?:в|к)\s+)?{_HOUR})?', re.IGNORECASE)
 TASK_TEXT = re.compile(r'^(?:добавь|создай|запиши)\s+задачу\s+(.+)$', re.IGNORECASE)
 _VOICE_TASK = re.compile(
-    r'(?:добавь|создай|создаю|создая|создать|запиши)\s+задач(?P<ending>[уи])(?:\s*[:,]\s*|\s+)(?P<body>.+)', re.IGNORECASE,
+    r'(?P<polite>пожалуйста[,\s]+)?(?:добавь|создай|создаю|создая|создать|запиши)\s+'
+    r'(?P<owner>для меня\s+)?задач(?P<ending>[уи])(?:\s*[:,]\s*|\s+)(?P<body>.+)', re.IGNORECASE,
 )
+_CLOCK_UNIT = re.compile(r'\b(в\s+\d{1,2})\s+час(?:а|ов)?$', re.IGNORECASE)
+_TITLE_PREFIX = re.compile(r'^с названием\s+', re.IGNORECASE)
+_DUE_SUFFIX = re.compile(r'\s+и\s+поставь\s+срок$', re.IGNORECASE)
+TASK_LIST = re.compile(r'(?:покажи|выведи)\s+(?:(?:мои\s+)?задачи|список задач)', re.IGNORECASE)
 # Match only a trailing spoken deadline. Keep pauses and split words elsewhere in the title.
 _VOICE_RELATIVE = re.compile(
     r'(?<!\S)(?:(?:на|в)\s+|^но\s+(?=после\s+завтра\b))?'
@@ -58,6 +63,7 @@ def dated_task(text: str, *, voice: bool) -> tuple[str | None, str] | None:
         # Restore a clipped evening marker only at the end of a spoken task.
         # The deadline grammar still requires a day and an hour.
         request = re.sub(r'\bвечер$', 'вечера', spoken['body'], flags=re.IGNORECASE)
+        request, clock_unit = _CLOCK_UNIT.subn(r'\1', request)
     elif match := TASK_TEXT.fullmatch(candidate):
         request = match[1]
     else:
@@ -69,7 +75,16 @@ def dated_task(text: str, *, voice: bool) -> tuple[str | None, str] | None:
         return None
     title = request[:when.start()].strip()
     if spoken:
+        title, due_clause = _DUE_SUFFIX.subn('', title)
+        title, named = _TITLE_PREFIX.subn('', title)
         title = title.removesuffix(',').rstrip()
+        if any(_REQUEST.match(part.strip()) for part in _LIST_BREAK.split(title)[1:]):
+            return None
+        # Keep the expanded grammar narrow without rejecting established titles like "хлеб и молоко".
+        expanded = clock_unit or spoken['polite'] or spoken['owner'] or due_clause or named
+        if expanded and (_LIST_BREAK.search(title) or TASK_DATE.search(title)
+                         or re.search(r'\b(?:не|нет|отмена|но)\b', title, re.IGNORECASE)):
+            return None
     title = title.strip('«»"')
     if spoken and spoken['ending'].casefold() == 'и':
         # A plural noun may be a recognition error. Only preview a single clear action.
@@ -80,7 +95,7 @@ def dated_task(text: str, *, voice: bool) -> tuple[str | None, str] | None:
     return title or None, when[0]
 
 
-def is_new_request(text: str) -> bool:
+def is_new_request(text: str, *, voice: bool) -> bool:
     candidate = _LEAD_IN.sub('', text.strip().rstrip('?!.,'))
     if TODAY_TASKS.fullmatch(candidate):
         return True
@@ -88,7 +103,8 @@ def is_new_request(text: str) -> bool:
     if not match:
         return False
     # A short imperative can still answer the previous date/time question.
-    rest = re.sub(r'^(?:за|на|в|к)\s+', '', match[1], flags=re.IGNORECASE)
+    rest = _CLOCK_UNIT.sub(r'\1', match[1]) if voice else match[1]
+    rest = re.sub(r'^(?:за|на|в|к)\s+', '', rest, flags=re.IGNORECASE)
     return not (rest.casefold() == 'вчера' or DATE_TEXT.fullmatch(rest) or re.fullmatch(_HOUR, rest, re.IGNORECASE))
 
 
@@ -176,6 +192,8 @@ def deadline(text, today, zone, *, existing_day=None, pending_day=None, voice=Fa
     """Resolve an exact supported date or a time on the reviewed draft's date."""
     candidate = _LEAD_IN.sub('', text.strip().rstrip('?!.,'))
     candidate = re.sub(r'^поставь\s+(?:на\s+)?', '', candidate, flags=re.IGNORECASE)
+    if voice:
+        candidate = _CLOCK_UNIT.sub(r'\1', candidate)
     clock = re.fullmatch(rf'(?:в\s+)?{_HOUR}', candidate, re.IGNORECASE)
     spoken = _VOICE_RELATIVE.fullmatch(candidate) if voice else None
     if pending_day is not None and clock:

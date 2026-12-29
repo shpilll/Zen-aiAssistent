@@ -52,8 +52,15 @@ class Tool:
     execute: Callable
 
     def schema(self, name):
+        parameters = self.arguments.model_json_schema()
+        # Strip Pydantic's display labels only on schema nodes. A properties
+        # map may itself contain a required field called "title".
+        for schema in [parameters, *parameters.get("$defs", {}).values()]:
+            schema.pop("title", None)
+            for field in schema.get("properties", {}).values():
+                field.pop("title", None)
         return {"type": "function", "function": {"name": name, "description": self.description,
-                "parameters": self.arguments.model_json_schema()}}
+                "parameters": parameters}}
 
 
 class ToolIssue(Exception):
