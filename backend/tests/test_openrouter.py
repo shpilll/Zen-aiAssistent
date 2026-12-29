@@ -473,6 +473,70 @@ class OpenRouterTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "did not finish"):
             self.ai.answer("question", ["text"])
 
+    def test_partial_stream_never_executes(self):
+        from pydantic import BaseModel
+        from app.agent.limits import AgentLimits
+        from app.agent.service import PREPARE, agent_events
+        from app.agent.tools import Tool
+        from app.security import configured_secret_redactor
+
+        class Args(BaseModel):
+            pass
+
+        with patch.dict("os.environ", {"OPENROUTER_API_KEY": "split-secret"}, clear=True):
+            clean = configured_secret_redactor()
+        executions = []
+        tools = {PREPARE: Tool("preview", Args, lambda args, budget: executions.append(args))}
+        requests = []
+
+        def stream(deltas, finish=None):
+            frames = [{"choices": [{"index": 0, "delta": delta}]} for delta in deltas]
+            if finish:
+                frames.append({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]})
+            body = "".join("data: " + json.dumps(frame) + "\n\n" for frame in frames)
+            if finish:
+                body += "data: [DONE]\n\n"
+
+            def handler(request):
+                requests.append(request)
+                return httpx.Response(200, text=body)
+
+            requests.clear()
+            self.transport(handler)
+            return agent_events("ask", self.ai, tools, [], mode="auto", stream=True,
+                                clean=clean, limits=AgentLimits(retries=1))
+
+        text = [{"content": "split-"}, {"content": "secret"}]
+        partial = {"tool_calls": [{"index": 0, "id": "t1", "type": "function",
+                                  "function": {"name": PREPARE, "arguments": "{"}}]}
+        complete = {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]}
+        for deltas in ([partial], [*text, partial], [*text, partial, complete]):
+            with self.subTest(deltas=deltas):
+                events = list(stream(deltas))
+                self.assertEqual([kind for kind, _ in events], ["result"])
+                self.assertEqual(events[0][1]["error"]["code"], "invalid_frame")
+                self.assertEqual(events[0][1]["tools"], [])
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(executions, [])
+
+        # A finish marker cannot make truncated arguments valid.
+        events = list(stream([*text, partial], "tool_calls"))
+        self.assertEqual([kind for kind, _ in events], ["tool", "result"])
+        self.assertEqual(events[-1][1]["clarification"]["code"], "exact_action_required")
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(executions, [])
+
+        events = stream([*text, partial, complete], "tool_calls")
+        self.assertEqual(next(events), ("tool", PREPARE))
+        events.close()
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(executions, [])
+
+        self.assertEqual(list(stream(text, "stop")), [
+            ("delta", "[redacted]"),
+            ("result", {"status": "answer", "answer": "[redacted]", "tools": []}),
+        ])
+
     def test_repeated_stream_role_can_be_sent_back_after_tool_call(self):
         def handler(request):
             chunks = []
