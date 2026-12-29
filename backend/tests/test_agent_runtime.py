@@ -105,19 +105,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(failure.exception.code, "call_limit")
         self.assertEqual(len(model.requests), 1)
 
-    def test_retry_is_shared_across_rounds(self):
-        transient = ProviderError("retryable", code="transport", retryable=True)
-        model = Script(transient, {"tool_calls": [call("missing")]}, transient, {"content": "ok"})
-        with self.assertRaises(ProviderError) as failure:
-            run_agent("prompt", model, {}, limits=limits(retries=1))
-        self.assertEqual(failure.exception.code, "transport")
-        self.assertEqual(len(model.requests), 3)
+    def test_legacy_rejects_retries_on_uncertain_result_or_after_tool(self):
+        tools = {"get_tasks": Tool("read", EmptyArgs, lambda args, budget: [])}
+        for code, steps in (("transport", []), ("timeout", []),
+                            ("rate_limit", [{"tool_calls": [call("get_tasks")]}])):
+            model = Script(*steps, ProviderError("failed", code=code, retryable=True), {"content": "ok"})
+            with self.subTest(code=code):
+                with self.assertRaises(ProviderError) as failure:
+                    run_agent("prompt", model, tools, limits=limits(retries=1))
+                self.assertEqual(failure.exception.code, code)
+                self.assertEqual(len(model.requests), len(steps) + 1)
 
-    def test_stream_retries_only_before_output_and_closes_partial_stream(self):
-        transient = ProviderError("retryable", code="transport", retryable=True)
+    def test_stream_never_retries_and_closes_partial_stream(self):
+        transient = ProviderError("retryable", code="rate_limit", retryable=True)
         before = Script(transient, {"content": "done", "events": [("delta", "done")]})
         events = agent_events("ask", before, {}, [], stream=True, limits=limits(retries=1))
-        self.assertEqual([kind for kind, _ in events], ["delta", "result"])
+        with self.assertRaises(ProviderError):
+            list(events)
+        self.assertEqual(len(before.requests), 1)
 
         class Partial:
             calls = 0

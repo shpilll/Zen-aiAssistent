@@ -330,7 +330,7 @@ def agent_events(prompt, caller, tools, history, *, stream=False, limits=None, c
             except ProviderError as exc:
                 if emitted or not exc.retryable or retries >= limits.retries:
                     raise
-                if advanced and (stream or budget.tool_calls or exc.code not in ("rate_limit", "model_unavailable")):
+                if stream or budget.tool_calls or exc.code not in ("rate_limit", "model_unavailable"):
                     raise
                 retries += 1
                 retrying = True
