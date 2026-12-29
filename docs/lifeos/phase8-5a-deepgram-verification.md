@@ -4,7 +4,7 @@
 
 ## Scope
 
-Development on the original dev checkout. The personal Telegram check, publication and seven-day pilot remain separate. The timing runs use an isolated API and PostgreSQL, temporary SQLite and simulated Telegram. No personal recordings were used. No billing settings changed.
+Development on the original dev checkout. Performance acceptance, publication and the seven-day pilot are separate decisions. The timing runs use an isolated API and PostgreSQL, temporary SQLite and simulated Telegram. No personal recordings were used. No billing settings changed.
 
 ## Technical checks
 
@@ -82,6 +82,21 @@ The historical scorer replaces семь inside восемь. Retaining it above 
 
 Across 32 turns, all 12 previews matched title, day and time or expected absence of time. Four clarifications requested the ambiguous hour or missing title. The other 16 reached no_key. Replaying four correction or cancellation utterances per pass against an existing preview also reached no_key, leaving the preview in place. Recognition alone does not ensure the requested edit. No historical paired clarification count is available. No benchmark tasks were written. A separate simulated slow timeout and replay check verified typing cleanup, clarification, cancellation, stale buttons, restart and exactly one approved write.
 
-## Owner acceptance
+## Owner performance acceptance · 29 December 2026
 
-Pending personal Telegram testing. Check opt-in and opt-out, similar task titles, ambiguous hours, voice correction, cancellation and repeated confirmation. Use the explicit cancel button when in doubt. Publication and Phase 8.5b require separate owner approval.
+The owner accepted Deepgram performance on local dev `e2a29a6`. Four successful post-activation voice turns, one model adapter call each. Times in seconds from handler entry through sending. The model interval is inside the API interval. Nearest-rank p95 is the maximum for this small sample.
+
+| Outcome | STT | LLM | Total |
+| --- | ---: | ---: | ---: |
+| Answer | 1.228 | 4.900 | 6.678 |
+| Answer | 1.137 | 22.124 | 23.793 |
+| Preview | 1.395 | 24.963 | 27.062 |
+| Answer | 1.030 | 10.688 | 12.283 |
+| Median | 1.183 | 16.406 | 18.038 |
+| p95 | 1.395 | 24.963 | 27.062 |
+
+LLM time accounted for 89.8% of aggregate handler time. Manual commands and callbacks took 0.230–0.550 s. One earlier voice error had no STT attempt and is excluded from these four turns. No token or first-token measurements were available.
+
+## Separate UX follow-up
+
+The owner reported slow replies. Check cancellation wording, punctuation, proper names and corrections separately. Timing logs cannot establish semantic correctness. The synthetic findings above are not owner-reported defects. Publication and the pilot remain pending.

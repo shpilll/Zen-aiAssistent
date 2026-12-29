@@ -31,22 +31,24 @@ Docker rotates each service log at `LIFEOS_LOG_MAX_SIZE` and retains `LIFEOS_LOG
 
 ## Backup and recovery
 
+The current dev database contains test data. Create backups only on explicit owner request or before potentially irreversible changes to the working database. Skip backups for routine edits, rebuilds and dev starts. Never delete existing backups or enable retention pruning without separate owner approval. Test migrations on an isolated synthetic database and verify data preservation. Repeat restore checks only when the relevant mechanisms change. Keep backup and recovery tools available.
+
 Use PowerShell 7.3 or later and an existing private directory outside the repository, under a path controlled by your account. The snapshot contains personal data even when it excludes configuration secrets. Protect it with local account permissions and encrypted storage when taking it off the PC. Keep the actual env file, and optional Compose overrides in separately protected storage. `deployment.json` preserves portable settings. Supply secret values separately on the new machine. Clear shell overrides when the deployment file should supply all settings.
 
 ```powershell
-pwsh -File ops/backup.ps1 -ProjectName lifeos-local -EnvFile $envFile -BackupRoot $backupRoot -Keep 7
+pwsh -File ops/backup.ps1 -ProjectName lifeos-local -EnvFile $envFile -BackupRoot $backupRoot
 pwsh -File ops/restore.ps1 -ProjectName lifeos-recovered -EnvFile $recoveryEnv -Snapshot $snapshot
 pwsh -File ops/lifeos.ps1 -Action Start -ProjectName lifeos-recovered -EnvFile $recoveryEnv
 ```
 
-An optional `-OverrideFile` for backup and restore can select the default network's IPv4 subnet when test projects need dedicated address ranges. For periodic backups, add a daily Windows Task Scheduler action that runs `pwsh.exe` under your account. Set its arguments to `-NoProfile -File "<absolute path to ops/backup.ps1>" -ProjectName lifeos-local -EnvFile "<private env path>" -BackupRoot "<private backup directory>" -Keep 7`. Schedule it while Docker Desktop and the source database are available. Keep at least one off-device copy and test it separately.
+An optional `-OverrideFile` for backup and restore can select the default network's IPv4 subnet when test projects need dedicated address ranges. Omit `-Keep` to preserve prior snapshots. Scheduled backups require an explicit request.
 
 The backup uses a PostgreSQL custom archive, an optional consistent Telegram SQLite snapshot, and a SHA-256 manifest. Restore checks the archive and initializes only a fresh project. For a strict cutover checkpoint, stop application writers including the bot and workers first and leave PostgreSQL available through the dump. A normal online backup takes consistent snapshots per store. Stop the old Telegram poller before enabling the same bot identity in the restored project. Keep the original project and data while you check readiness, tasks and plans, learning history, the active timer, and Telegram state. Use an alternate `API_PORT` when rehearsing beside a running installation.
 
 ### Update and roll back
 
-1. Record the current Git commit, database revision (`docker compose ... exec -T api alembic current`), effective Compose files, and exact running image IDs (`docker compose ... images`). Preserve the API, bot, and database images with `docker image save --output <private-tar> <image-ids-or-tags>` if the rollback must survive image pruning or a machine move. Take a verified backup at a quiet checkpoint.
-2. Rehearse the candidate in a fresh project restored from the snapshot. Confirm the schema, API readiness, manual workflows, and Telegram state before the production cutover. For an older database revision, follow the [migration runbooks](../../README.md#documentation-and-roadmap) and the [Phase 6 recovery procedure](migration-phase6.md).
+1. Record the current Git commit, database revision (`docker compose ... exec -T api alembic current`), effective Compose files, and exact running image IDs (`docker compose ... images`). Preserve the API, bot, and database images with `docker image save --output <private-tar> <image-ids-or-tags>` if the rollback must survive image pruning or a machine move. Apply the backup policy above.
+2. Test migrations against an isolated synthetic database. Reuse prior restore evidence for unchanged mechanisms. Confirm the schema, API readiness, manual workflows, and Telegram state before the production cutover. For an older database revision, follow the [migration runbooks](../../README.md#documentation-and-roadmap) and the [Phase 6 recovery procedure](migration-phase6.md).
 3. For the verified deployment project, stop the application services and run `Start` from the candidate checkout with the same env, project and profile choices. Verify its image IDs and health. Retain the prior snapshots.
 4. To roll back at the same PostgreSQL revision, keep the candidate's volumes for inspection and restore the pre-update snapshot into a fresh recovery project. Use `docker image load --input <private-tar>` when needed. Keep the compatible pgvector image used for the restore. Apply a local Compose image override for `api`, `indexer`, `automation`, and `telegram` that references the pinned prior application tags, then use `Start -NoBuild`. For earlier schema revisions follow the corresponding migration recovery runbook. Verify exact image IDs, schema and owner reads before switching the loopback port and starting the one Telegram poller. Reconcile writes made after the snapshot.
 
@@ -81,8 +83,8 @@ Track technical verification, first live deployment, and completion of seven act
 
 ## Voice upgrade and recovery
 
-Before moving from schema `0020_scheduled_plan_proposals`, pin the running images and protect the old Compose files, deployment profile and model files separately. Stop writers, keep PostgreSQL running, then back up both stores and rehearse the restore in isolation. Keep the old data volumes intact. Remove obsolete speech variables and model or GPU overrides from the active launch configuration, including startup shortcuts. Preserve the network override, project name, owner, bot identity and service profiles.
+Before moving from schema `0020_scheduled_plan_proposals`, pin the running images and protect the old Compose files, deployment profile and model files separately. Apply the backup policy above. Validate migration on synthetic data. Keep the old data volumes intact. Remove obsolete speech variables and model or GPU overrides from the active launch configuration, including startup shortcuts. Preserve the network override, project name, owner, bot identity and service profiles.
 
 Validate and start the updated installation. Verify revision `0021_voice_settings`, readiness, a known task, a single poller and disabled voice. The first use of existing Telegram state extends receipts with an attempt flag. Existing local speech preferences grant no permission to transmit audio. A restored **new** database can already contain consent. Review owner settings before connecting a restored bot.
 
-For rollback stop writers, protect a fresh snapshot of the new state and reconcile intervening writes with the owner. Restore the pre-upgrade snapshot in a fresh recovery project using the matching old images, launcher and private profile. Check the old revision, tasks and SQLite state before switching ports and starting one poller. Do not start the old API against revision 0021 or overwrite the active database.
+For rollback stop writers, preserve the current volumes and reconcile intervening writes with the owner. Restore the pre-upgrade snapshot in a fresh recovery project using the matching old images, launcher and private profile. Check the old revision, tasks and SQLite state before switching ports and starting one poller. Do not start the old API against revision 0021 or overwrite the active database.

@@ -72,6 +72,8 @@ Open [Swagger](http://127.0.0.1:8000/docs) with username `owner` and the owner t
 
 ## Backup and recovery
 
+The current dev database contains test data. Create backups only on explicit owner request or before potentially irreversible changes to the working database. Skip backups for routine edits, rebuilds and dev starts. Never delete existing backups or enable retention pruning without separate owner approval. Test migrations on an isolated synthetic database and verify data preservation. Repeat restore checks only when the relevant mechanisms change. Keep backup and recovery tools available.
+
 Use `ops/backup.ps1` to snapshot PostgreSQL, Telegram state when present, and portable deployment settings in a private directory. Use `ops/restore.ps1` to verify the snapshot and recover into a fresh, explicitly named project. Keep deployment credentials separately and follow the [backup, update, and rollback runbook](docs/lifeos/local-operations.md#backup-and-recovery).
 
 ## Documentation and roadmap
