@@ -119,12 +119,16 @@ def _append(messages, message, budget):
 
 
 def _model_turn(caller, messages, definitions, budget, stream):
+    with latency.span("llm"):
+        return (yield from _invoke_model(caller, messages, definitions, budget, stream))
+
+
+def _invoke_model(caller, messages, definitions, budget, stream):
     callback = caller.stream_tool_turn if stream else caller.tool_turn
     options = supported_options(callback, timeout=budget.remaining_timeout(),
                                 max_response_bytes=budget.remaining_context_bytes)
     if not stream:
-        with latency.span("llm"):
-            return callback(messages, definitions, **options), "", 0
+        return callback(messages, definitions, **options), "", 0
 
     response = callback(messages, definitions, **options)
     deltas = []
@@ -304,9 +308,12 @@ def agent_events(prompt, caller, tools, history, *, stream=False, limits=None, c
         _, request_size = bounded_json({"messages": messages, "tools": definitions}, limits.context_bytes, budget)
         budget.add_context(request_size)
         retries = 0
+        retrying = False
         while True:
             budget.start_chat_call()
             emitted = False
+            latency.model_attempt(new_cycle=not retrying, continuation_messages=len(history) if advanced else 0)
+            retrying = False
             turn = _model_turn(caller, messages, definitions, budget, stream)
             try:
                 while True:
@@ -324,6 +331,7 @@ def agent_events(prompt, caller, tools, history, *, stream=False, limits=None, c
                 if emitted or not exc.retryable or retries >= limits.retries:
                     raise
                 retries += 1
+                retrying = True
                 continue
             finally:
                 turn.close()

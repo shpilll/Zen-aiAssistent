@@ -17,6 +17,17 @@ from app.telegram.state import Store
 
 
 class LatencyTests(unittest.IsolatedAsyncioTestCase):
+    def test_bounded_generation_metrics(self):
+        with latency.capture(0) as timing:
+            for _ in range(100):
+                latency.record_generation(prompt_tokens=True, completion_tokens=-1, ttft_ms=None,
+                                          elapsed_ms=1, outcome="secret")
+        self.assertEqual(timing.post_count, 100)
+        self.assertLess(len(timing.generations), 100)
+        self.assertIsNone(timing.generations[0]["prompt_tokens"])
+        self.assertIsNone(timing.generations[0]["completion_tokens"])
+        self.assertNotIn("secret", repr(timing))
+
     async def test_next_poll_age_is_separate_from_local_queue(self):
         def update(uid, when):
             message = SimpleNamespace(from_user=SimpleNamespace(id=7), chat=SimpleNamespace(id=7, type='private'),

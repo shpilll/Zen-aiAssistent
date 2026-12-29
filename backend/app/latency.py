@@ -34,6 +34,11 @@ class Timing:
     voice_error: str | None = None
     audio_ms: float | None = None
 
+    generations: list[dict] = field(default_factory=list)
+    post_count: int = 0
+    cycle_count: int = 0
+    continuation_messages: int = 0
+
     def summary(self, end_ns: int) -> dict:
         covered = 0
         cursor = self.start
@@ -69,6 +74,47 @@ def capture(start_ns: int):
         yield timing
     finally:
         _current.reset(token)
+
+
+def model_attempt(*, new_cycle: bool, continuation_messages: int) -> None:
+    timing = _current.get()
+    if timing:
+        if new_cycle:
+            timing.cycle_count = min(timing.cycle_count + 1, 1_000_000)
+        timing.continuation_messages = continuation_messages
+
+
+def _tokens(value):
+    return value if type(value) is int and 0 <= value <= 1_000_000_000 else None
+
+
+def record_generation(*, prompt_tokens: int | None, completion_tokens: int | None,
+                      ttft_ms: float | None, elapsed_ms: float, outcome: str,
+                      payload=None, payload_bytes=0) -> None:
+    timing = _current.get()
+    if timing is None:
+        return
+    timing.post_count = min(timing.post_count + 1, 1_000_000)
+    if len(timing.generations) >= 64:
+        return
+    payload = payload or {}
+    messages = payload.get("messages", [])
+    user = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=0)
+    prior = messages[1:user]
+    split = min(len(prior), timing.continuation_messages)
+
+    def size(items):
+        return len(json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()) if items else 0
+
+    timing.generations.append(dict(
+        prompt_tokens=_tokens(prompt_tokens), completion_tokens=_tokens(completion_tokens),
+        ttft_ms=ttft_ms, elapsed_ms=elapsed_ms,
+        outcome=outcome if outcome in _ASSISTANT_ERRORS + ("ok", "cancelled") else "unknown",
+        payload_bytes=payload_bytes, tools_bytes=size(payload.get("tools")),
+        system_bytes=size([m for m in messages if m.get("role") == "system"]),
+        history_bytes=size(prior[split:]), continuation_bytes=size(prior[:split]),
+        tool_results_bytes=size([m for m in messages if m.get("role") == "tool"]),
+    ))
 
 
 def mark(outcome: str) -> None:

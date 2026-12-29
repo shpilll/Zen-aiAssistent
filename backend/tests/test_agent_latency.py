@@ -24,6 +24,8 @@ class AgentLatencyTests(unittest.IsolatedAsyncioTestCase):
                 list(agent_events("secret", model, tools, [], mode="auto", clean=lambda value, **kw: value))
             row = timing.summary(1)
             self.assertEqual((row["llm_count"], row["tool_count"]), expected)
+            self.assertEqual(getattr(timing, "cycle_count", 0), expected[0] - 1)
+            self.assertEqual(timing.post_count, 0)
 
     def test_route_scope_and_legacy(self):
         request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))

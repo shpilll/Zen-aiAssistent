@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import httpx
 
+from app import latency
 from app.rag.openrouter import DEFAULT_EMBEDDER, OpenRouterProvider
 from app.rag.providers import ProviderError
 
@@ -24,6 +25,99 @@ class OpenRouterTests(unittest.TestCase):
             self.ai = OpenRouterProvider(http_client=httpx.Client(transport=httpx.MockTransport(handler)),
                                          agent_transport=httpx.MockTransport(handler))
         self.addCleanup(self.ai.close)
+
+    def test_usage_and_first_visible_delta(self):
+        now = 0
+        sizes = []
+        usage = {"prompt_tokens": 120, "completion_tokens": 17}
+
+        class Stream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                nonlocal now
+                for now, content in [(20, ""), (40, " "), (80, "secret")]:
+                    frame = {"choices": [{"delta": {"content": content},
+                                          "finish_reason": "stop" if now == 80 else None}]}
+                    yield b"data: " + json.dumps(frame).encode() + b"\n\n"
+                now = 110
+                for choices in ({"choices": []}, {}):
+                    yield b"data: " + json.dumps(dict(choices, usage=usage)).encode() + b"\n\n"
+                yield b"data: [DONE]\n\n"
+
+        def reply(request):
+            sizes.append(len(request.content))
+            if len(sizes) == 1:
+                return httpx.Response(200, stream=Stream())
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                "message": {"role": "assistant", "content": "secret"}}],
+                "usage": usage if len(sizes) == 2 else None})
+
+        self.transport(reply)
+        with latency.capture(0) as timing, patch("app.rag.openrouter.monotonic", lambda: now / 1000):
+            list(self.ai.stream_tool_turn([], []))
+            self.ai.tool_turn([], [])
+            self.ai.tool_turn([], [])
+        rows = getattr(timing, "generations", [])
+        self.assertEqual(len(rows), 3)
+        self.assertEqual([r["payload_bytes"] for r in rows], sizes)
+        self.assertEqual([(r["prompt_tokens"], r["completion_tokens"], r["ttft_ms"]) for r in rows],
+                         [(120, 17, 80), (120, 17, None), (None, None, None)])
+        self.assertEqual(rows[0]["elapsed_ms"], 110)
+        self.assertNotIn("secret", repr(timing))
+        with self.assertLogs("app.latency") as logs:
+            timing.counts["queue"] = 1
+            timing.emit("text")
+        self.assertNotIn("secret", str(logs.output))
+        self.assertNotIn("Bearer", str(logs.output))
+
+    def test_payload_sections_and_read_time_exclude_cleanup(self):
+        now = 0
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                nonlocal now
+                now = 10
+                yield b'{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}'
+
+            async def aclose(self):
+                nonlocal now
+                now = 100
+
+        self.transport(lambda request: httpx.Response(200, stream=Body()))
+        messages = [{"role": role, "content": "я"} for role in ("system", "user", "assistant", "user", "tool")]
+        with latency.capture(0) as timing, patch("app.rag.openrouter.monotonic", lambda: now / 1000):
+            for count in (0, 2):
+                now = 0
+                latency.model_attempt(new_cycle=True, continuation_messages=count)
+                self.ai.tool_turn(messages, [{}])
+        def wire_size(section):
+            return len(httpx.Request("POST", "https://example.test", json=section).content)
+
+        for row in timing.generations:
+            self.assertEqual(row["elapsed_ms"], 10)
+            self.assertEqual(row["system_bytes"], wire_size(messages[:1]))
+            self.assertEqual(row["tool_results_bytes"], wire_size(messages[-1:]))
+            self.assertEqual(row["tools_bytes"], 4)
+        pair = wire_size(messages[1:3])
+        self.assertEqual([(r["history_bytes"], r["continuation_bytes"]) for r in timing.generations],
+                         [(pair, 0), (0, pair)])
+
+    def test_post_outcomes(self):
+        def timeout(request):
+            raise httpx.ReadTimeout("secret")
+
+        with latency.capture(0) as timing:
+            for handler in (timeout, lambda request: httpx.Response(429), lambda request: httpx.Response(200)):
+                self.transport(handler)
+                with self.assertRaises(ProviderError):
+                    self.ai.tool_turn([], [])
+            data = b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
+            self.transport(lambda request: httpx.Response(200, content=data))
+            stream = self.ai.stream_tool_turn([], [])
+            next(stream)
+            stream.close()
+        self.assertEqual(getattr(timing, "post_count", 0), 4)
+        self.assertEqual([row["outcome"] for row in timing.generations],
+                         ["timeout", "rate_limit", "invalid_frame", "cancelled"])
 
     def test_embeddings(self):
         def handler(request):

@@ -11,6 +11,7 @@ from time import monotonic
 import httpx
 from openai import APIConnectionError, APIError, APITimeoutError, OpenAI
 
+from app import latency
 from app.rag.providers import InputType, ProviderError
 
 DEFAULT_EMBEDDER = "nvidia/nemotron-3.5-embed-1b:free"
@@ -110,6 +111,28 @@ def _frames(chunks, deadline):
             yield _object(frame)
             data.clear()
     raise _failure("invalid_frame")
+
+
+class _Generation:
+    """The worker stamps the outgoing request. The caller records it in its own Timing."""
+
+    def __init__(self):
+        self.started = None
+        self.last_chunk_ms = None
+        self.ttft_ms = None
+        self.usage = {}
+
+    async def sent(self, request):
+        self.payload_bytes = len(request.content)
+        self.started = monotonic()
+
+    def observe(self, frame):
+        usage = frame.get("usage")
+        if isinstance(usage, dict):
+            self.usage.update(usage)
+
+    def elapsed(self):
+        return (monotonic() - self.started) * 1000
 
 
 class _ToolStream:
@@ -401,11 +424,12 @@ class OpenRouterProvider:
             raise _failure("no_key")
         return self.client
 
-    async def _raw_response(self, path, payload, deadline):
+    async def _raw_response(self, path, payload, deadline, generation):
         initial_error = None
         try:
             async with (
-                httpx.AsyncClient(transport=self._agent_transport) as client,
+                httpx.AsyncClient(transport=self._agent_transport,
+                                  event_hooks={"request": [generation.sent]} if generation else None) as client,
                 client.stream("POST", f"{BASE_URL}/{path}", json=payload, timeout=_remaining(deadline),
                               headers={"Authorization": f"Bearer {self._key}",
                                        "Accept-Encoding": "identity"}) as response,
@@ -416,6 +440,8 @@ class OpenRouterProvider:
                     if response.headers.get("content-encoding", "identity").lower() != "identity":
                         raise _failure("invalid_frame")
                     async for chunk in _raw_chunks(response):
+                        if generation:
+                            generation.last_chunk_ms = generation.elapsed()
                         yield chunk
                 except Exception as exc:
                     initial_error = exc
@@ -431,16 +457,32 @@ class OpenRouterProvider:
     def _request(self, path, payload, timeout, max_bytes):
         self._client()
         deadline = monotonic() + timeout
-        raw = self._raw_response(path, payload, deadline)
+        generation = _Generation() if path == "chat/completions" else None
+        raw = self._raw_response(path, payload, deadline, generation)
         reader = self._workers.start(raw, deadline)
-        completed = False
+        outcome = "provider_error"
         try:
-            yield reader.chunks(max_bytes), deadline
-            completed = True
+            try:
+                yield reader.chunks(max_bytes), deadline, generation
+            finally:
+                reader.cancel()
+            reader.finish()
+            outcome = "ok"
+        except ProviderError as exc:
+            outcome = exc.code
+            raise
+        except (GeneratorExit, asyncio.CancelledError):
+            outcome = "cancelled"
+            raise
         finally:
-            reader.cancel()
-            if completed:
-                reader.finish()
+            if generation and generation.started is not None:
+                latency.record_generation(
+                    prompt_tokens=generation.usage.get("prompt_tokens"),
+                    completion_tokens=generation.usage.get("completion_tokens"),
+                    ttft_ms=generation.ttft_ms, outcome=outcome,
+                    elapsed_ms=(generation.last_chunk_ms if outcome == "ok" else generation.elapsed()),
+                    payload=payload, payload_bytes=generation.payload_bytes,
+                )
 
     def embed(self, inputs, *, input_type: InputType, timeout=None):
         if timeout is None:
@@ -454,7 +496,7 @@ class OpenRouterProvider:
             return self._vectors([(item.index, item.embedding) for item in data], len(inputs))
 
         payload = {"model": self.model, "input": inputs, "encoding_format": "float", "input_type": input_type}
-        with self._request("embeddings", payload, timeout, 65_536 * max(1, len(inputs))) as (chunks, _):
+        with self._request("embeddings", payload, timeout, 65_536 * max(1, len(inputs))) as (chunks, _, _):
             data = _object(b"".join(chunks)).get("data")
             if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
                 raise _failure("invalid_frame")
@@ -490,8 +532,10 @@ class OpenRouterProvider:
 
     def tool_turn(self, messages, tools, *, timeout=DEFAULT_TIMEOUT, max_response_bytes=DEFAULT_RESPONSE_BYTES):
         with self._request("chat/completions", self._payload(messages, tools), timeout,
-                           max(16_384, max_response_bytes * 8)) as (chunks, _):
-            reply = _tool_message(_choices(_object(b"".join(chunks))))
+                           max(16_384, max_response_bytes * 8)) as (chunks, _, generation):
+            frame = _object(b"".join(chunks))
+            generation.observe(frame)
+            reply = _tool_message(_choices(frame))
             if _reply_bytes(reply) > max_response_bytes:
                 raise _failure("context_limit")
             return reply
@@ -500,9 +544,14 @@ class OpenRouterProvider:
         payload = {**self._payload(messages, tools), "stream": True}
         stream = _ToolStream(max_response_bytes)
         with self._request("chat/completions", payload, timeout,
-                           max(16_384, max_response_bytes * 8)) as (chunks, deadline):
+                           max(16_384, max_response_bytes * 8)) as (chunks, deadline, generation):
             for frame in _frames(chunks, deadline):
+                generation.observe(frame)
+                if "choices" not in frame and isinstance(frame.get("usage"), dict) and stream.finish is not None:
+                    continue
                 content = stream.add(frame)
+                if content and content.strip() and generation.ttft_ms is None:
+                    generation.ttft_ms = generation.last_chunk_ms
                 if content:
                     _remaining(deadline)
                     yield "delta", content
