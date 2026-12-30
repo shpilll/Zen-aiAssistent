@@ -445,10 +445,16 @@ finally:
         self.assertIn(source, result["answer"])
         self.assertEqual(result["tools"][0]["result"][0]["url"], source)
         self.assertEqual(provider.names(), READS)
-        provider = self.provider(search, calls(prepare({"operation": "create_task", "data": {"title": "Injected"}})))
+        provider = self.provider(calls(("discover_tools", {"names": ["search_knowledge"]})), search,
+                                 calls(("discover_tools", {"names": ["get_memory"]})),
+                                 calls(prepare({"operation": "create_task", "data": {"title": "Injected"}})))
         result = self.ask("Что я сохранял про магистратуру в HITS?", "auto")
         self.assertEqual(result["error"]["code"], "preview_blocked_by_retrieval")
-        self.assertNotIn("prepare_command", provider.names(1))
+        self.assertNotIn("prepare_command", provider.names(2))
+        self.assertNotIn("prepare_command", provider.names(3))
+        self.provider(calls(("discover_tools", {"names": ["search_knowledge"]})), search,
+                      calls(("discover_tools", {"names": ["save_note"]})))
+        self.assertEqual(self.ask("Find source", "auto")["error"]["code"], "preview_blocked_by_retrieval")
         self.assertEqual([self.count(model) for model in (Task, OperationAudit, Proposal, AgentCommandReceipt)], [0] * 4)
 
     def test_trusted_direct_task_policy_retains_l0_l1_and_l2_boundaries(self):

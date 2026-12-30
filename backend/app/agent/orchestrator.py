@@ -10,9 +10,10 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.agent.discovery import PREPARE, discovery_tools
 from app.agent.preview import preview_tool
 from app.agent.read_tools import read_registry
-from app.agent.service import PREPARE, agent_events
+from app.agent.service import agent_events
 from app.agent.tools import Tool, ToolIssue
 from app.policy import ExecutionContext, Origin
 from app.scheduling.service import ScheduleService
@@ -105,6 +106,7 @@ def assistant_events(prompt, caller, engine, embeddings, history=(), *, mode, co
                 "Ask one specific question in the owner's language before proceeding. No changes are made.",
                 ClarificationQuestion, _ask_clarification,
             )
+            return discovery_tools(tools, engine, context, instant), system + _PREVIEW
         if mode in (AssistantMode.AUTO, AssistantMode.COMMAND):
             system += _PREVIEW
             tools[PREPARE] = preview_tool(engine, context, instant)
