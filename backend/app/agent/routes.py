@@ -108,6 +108,7 @@ def run(data: AgentRunRequest, request: Request, response: Response,
             events = advanced_turn(data, request.app.state, context, history=history, clarify=True)
             result = next((value for kind, value in events if kind == "result"),
                           advanced_error("internal_error", "The assistant turn could not finish."))
+        timing.emit_generations()
         response.headers["X-LifeOS-Timing"] = latency.agent_header(timing)
         return result
 

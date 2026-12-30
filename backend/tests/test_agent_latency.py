@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -35,11 +36,19 @@ class AgentLatencyTests(unittest.IsolatedAsyncioTestCase):
 
         def turn(*args, **kwargs):
             latency.record('llm', 123)
+            latency.model_attempt(new_cycle=True, continuation_messages=0)
+            latency.record_generation(prompt_tokens=5, completion_tokens=1, elapsed_ms=25,
+                                      outcome="ok", ttft_ms=None, payload={"tools": [{}]})
             yield "result", {"status": "error"}
 
         with patch.object(routes, 'advanced_turn', side_effect=turn):
             response = Response()
-            self.assertEqual(routes.run(data, request, response, None), {"status": "error"})
+            with self.assertLogs("app.latency") as logs:
+                self.assertEqual(routes.run(data, request, response, None), {"status": "error"})
+            self.assertNotIn("secret", str(logs.output))
+            row = json.loads(logs.records[0].getMessage().removeprefix("LIFEOS_GENERATIONS "))
+            self.assertEqual((row["post_count"], row["cycle_count"]), (1, 1))
+            self.assertEqual(row["generations"][0]["tools_bytes"], 4)
             self.assertEqual(response.headers['X-LifeOS-Timing'], '1,123,1,0,0')
             self.assertEqual(response.headers['Cache-Control'], 'no-store')
         with patch.object(routes, 'advanced_turn', return_value=iter([])):

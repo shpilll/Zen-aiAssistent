@@ -85,7 +85,8 @@ function Assert-LocalConfig {
         throw 'Set LIFEOS_AGENT_TIMEOUT_SECONDS above zero and below the Telegram timeout of 50 seconds.'
     }
     $freeChatModels = @('openrouter/free', 'prime-intellect/intellect-4:free', 'z-ai/glm-5.3:free',
-        'liquid/lfm-3-1.7b:free', 'particle-ai/particle-1:free', 'nvidia/nemotron-3.5-super-vl:free')
+        'liquid/lfm-3-1.7b:free', 'particle-ai/particle-1:free', 'nvidia/nemotron-3.5-super-vl:free',
+        'recursive/flint-v1.1:free', 'nvidia/nemotron-3.5-lightning:free', 'google/gemma-4-26b-a4b-it:free')
     foreach ($name in @('api','indexer')) {
         $settings = $services.$name.environment
         if ($settings.OPENROUTER_API_KEY -and

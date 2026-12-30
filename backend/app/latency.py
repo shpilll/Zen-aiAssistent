@@ -61,6 +61,14 @@ class Timing:
             row[stage + '_ms'] = self.totals[stage] / 1e6 if known and stage in self.totals else None
         return row
 
+    def emit_generations(self) -> None:
+        # Default uvicorn config attaches a handler only to its own logger hierarchy.
+        logger = _LOG if _LOG.hasHandlers() else logging.getLogger("uvicorn.error")
+        logger.info("LIFEOS_GENERATIONS %s", json.dumps(dict(
+            schema=1, cycle_count=self.cycle_count, post_count=self.post_count,
+            generations=self.generations,
+        ), separators=(",", ":")))
+
     def emit(self, kind: str) -> None:
         if 'queue' in self.counts and kind in ('voice', 'text', 'other', 'callback'):
             _LOG.info('LIFEOS_LATENCY %s', json.dumps(dict(self.summary(monotonic_ns()), kind=kind)))
@@ -90,7 +98,7 @@ def _tokens(value):
 
 def record_generation(*, prompt_tokens: int | None, completion_tokens: int | None,
                       ttft_ms: float | None, elapsed_ms: float, outcome: str,
-                      payload=None, payload_bytes=0) -> None:
+                      payload=None, payload_bytes=0, requested_model=None, model=None, provider=None) -> None:
     timing = _current.get()
     if timing is None:
         return
@@ -107,6 +115,7 @@ def record_generation(*, prompt_tokens: int | None, completion_tokens: int | Non
         return len(json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode()) if items else 0
 
     timing.generations.append(dict(
+        requested_model=requested_model, model=model, provider=provider,
         prompt_tokens=_tokens(prompt_tokens), completion_tokens=_tokens(completion_tokens),
         ttft_ms=ttft_ms, elapsed_ms=elapsed_ms,
         outcome=outcome if outcome in _ASSISTANT_ERRORS + ("ok", "cancelled") else "unknown",

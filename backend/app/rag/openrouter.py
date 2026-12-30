@@ -4,6 +4,7 @@ from contextlib import aclosing, contextmanager
 import json
 import math
 import os
+import re
 from queue import Empty, Queue
 from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
@@ -13,11 +14,20 @@ from openai import APIConnectionError, APIError, APITimeoutError, OpenAI
 
 from app import latency
 from app.rag.providers import InputType, ProviderError
+from app.security import configured_secret_redactor
 
 DEFAULT_EMBEDDER = "nvidia/nemotron-3.5-embed-1b:free"
 FREE_CHAT_MODELS = frozenset({
     "openrouter/free", "prime-intellect/intellect-4:free", "z-ai/glm-5.3:free",
     "liquid/lfm-3-1.7b:free", "particle-ai/particle-1:free", "nvidia/nemotron-3.5-super-vl:free",
+    "recursive/flint-v1.1:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-it:free",
+})
+_MODEL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}/[a-z0-9][a-z0-9._-]{0,95}(?::free)?")
+_SENSITIVE = re.compile(r"sk-|secret|token|password|bearer|api[-_]?key|canary|[a-z0-9]{25}")
+_PROVIDERS = frozenset({
+    "OpenRouter", "NVIDIA", "Nvidia", "Google", "Google AI Studio", "Google Vertex", "Groq",
+    "Cerebras", "DeepInfra", "Together", "Fireworks", "Chutes", "Novita", "Venice", "SambaNova",
+    "Z.AI", "Liquid", "Prime Intellect", "Recursive", "Particle", "SiliconFlow", "AtlasCloud",
 })
 DIMENSIONS = 1536
 BASE_URL = "https://openrouter.ai/api/v1"
@@ -128,12 +138,20 @@ class _Generation:
         self.last_chunk_ms = None
         self.ttft_ms = None
         self.usage = {}
+        self.model = self.provider = None
 
     async def sent(self, request):
         self.payload_bytes = len(request.content)
         self.started = monotonic()
 
     def observe(self, frame):
+        if "model" in frame:
+            model = frame["model"]
+            self.model = (model if isinstance(model, str) and _MODEL_ID.fullmatch(model)
+                          and not _SENSITIVE.search(model) else None)
+        if "provider" in frame:
+            provider = frame["provider"]
+            self.provider = provider if isinstance(provider, str) and provider in _PROVIDERS else None
         usage = frame.get("usage")
         if isinstance(usage, dict):
             self.usage.update(usage)
@@ -492,7 +510,14 @@ class OpenRouterProvider:
             raise
         finally:
             if generation and generation.started is not None:
+                clean = configured_secret_redactor()
+
+                def safe(value):
+                    return value if value and self._key not in value and clean(value) == value else None
+
                 latency.record_generation(
+                    requested_model=safe(payload["model"]), model=safe(generation.model),
+                    provider=safe(generation.provider),
                     prompt_tokens=generation.usage.get("prompt_tokens"),
                     completion_tokens=generation.usage.get("completion_tokens"),
                     ttft_ms=generation.ttft_ms, outcome=outcome,

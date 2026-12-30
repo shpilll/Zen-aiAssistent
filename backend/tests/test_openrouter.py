@@ -14,6 +14,39 @@ from app.rag.providers import ProviderError
 
 
 class OpenRouterTests(unittest.TestCase):
+    def test_exact_free_tool_models(self):
+        for model in ("recursive/flint-v1.1:free", "nvidia/nemotron-3.5-lightning:free",
+                      "google/gemma-4-26b-a4b-it:free"):
+            with patch.dict("os.environ", {"OPENROUTER_CHAT_MODEL": model}, clear=True):
+                ai = OpenRouterProvider()
+                self.addCleanup(ai.close)
+                self.assertEqual(ai.chat_model, model)
+
+    def test_generation_identity_filters_untrusted_metadata_and_credentials(self):
+        def reply(request):
+            return httpx.Response(200, json={"model": model, "provider": provider,
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "secret"}}]})
+
+        self.transport(reply)
+        with latency.capture(0) as timing:
+            model, provider = "recursive/flint-v1.1", "NVIDIA"
+            self.ai.tool_turn([], [])
+            with patch.dict("os.environ", {"LIFEOS_OWNER_TOKEN": "NVIDIA", "POSTGRES_PASSWORD": "flint"}):
+                self.ai.tool_turn([], [])
+            model, provider = ["secret"], "SecretCanary"
+            self.ai.tool_turn([], [])
+            model, provider = "qwen/qwen3-32b:free", "Groq"
+            self.ai.tool_turn([], [])
+            model, provider = "qwen/sk-or-v1-canary", "Bearer abc"
+            self.ai.tool_turn([], [])
+        self.assertEqual([(row.get("requested_model"), row.get("model"), row.get("provider"))
+                          for row in timing.generations],
+                         [("openrouter/free", "recursive/flint-v1.1", "NVIDIA"),
+                          ("openrouter/free", None, None), ("openrouter/free", None, None),
+                          ("openrouter/free", "qwen/qwen3-32b:free", "Groq"),
+                          ("openrouter/free", None, None)])
+        self.assertNotIn("secret", repr(timing).lower())
+
     def test_free_only_deadline(self):
         from app.agent.limits import AgentLimits
         from app.agent.service import agent_events
