@@ -4,7 +4,6 @@ from contextlib import aclosing, contextmanager
 import json
 import math
 import os
-import re
 from queue import Empty, Queue
 from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
@@ -22,8 +21,7 @@ FREE_CHAT_MODELS = frozenset({
     "liquid/lfm-3-1.7b:free", "particle-ai/particle-1:free", "nvidia/nemotron-3.5-super-vl:free",
     "recursive/flint-v1.1:free", "nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-it:free",
 })
-_MODEL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}/[a-z0-9][a-z0-9._-]{0,95}(?::free)?")
-_SENSITIVE = re.compile(r"sk-|secret|token|password|bearer|api[-_]?key|canary|[a-z0-9]{25}")
+_REPORTED_MODELS = FREE_CHAT_MODELS | {name.removesuffix(":free") for name in FREE_CHAT_MODELS}
 _PROVIDERS = frozenset({
     "OpenRouter", "NVIDIA", "Nvidia", "Google", "Google AI Studio", "Google Vertex", "Groq",
     "Cerebras", "DeepInfra", "Together", "Fireworks", "Chutes", "Novita", "Venice", "SambaNova",
@@ -147,8 +145,7 @@ class _Generation:
     def observe(self, frame):
         if "model" in frame:
             model = frame["model"]
-            self.model = (model if isinstance(model, str) and _MODEL_ID.fullmatch(model)
-                          and not _SENSITIVE.search(model) else None)
+            self.model = model if isinstance(model, str) and model in _REPORTED_MODELS else None
         if "provider" in frame:
             provider = frame["provider"]
             self.provider = provider if isinstance(provider, str) and provider in _PROVIDERS else None

@@ -35,17 +35,21 @@ class OpenRouterTests(unittest.TestCase):
                 self.ai.tool_turn([], [])
             model, provider = ["secret"], "SecretCanary"
             self.ai.tool_turn([], [])
-            model, provider = "qwen/qwen3-32b:free", "Groq"
+            model, provider = "google/gemma-4-26b-a4b-it:free", "Groq"
             self.ai.tool_turn([], [])
             model, provider = "qwen/sk-or-v1-canary", "Bearer abc"
+            self.ai.tool_turn([], [])
+            model, provider = "personal/doctor-appointment", "Doctor"
             self.ai.tool_turn([], [])
         self.assertEqual([(row.get("requested_model"), row.get("model"), row.get("provider"))
                           for row in timing.generations],
                          [("openrouter/free", "recursive/flint-v1.1", "NVIDIA"),
                           ("openrouter/free", None, None), ("openrouter/free", None, None),
-                          ("openrouter/free", "qwen/qwen3-32b:free", "Groq"),
+                          ("openrouter/free", "google/gemma-4-26b-a4b-it:free", "Groq"),
+                          ("openrouter/free", None, None),
                           ("openrouter/free", None, None)])
         self.assertNotIn("secret", repr(timing).lower())
+        self.assertNotIn("doctor", repr(timing).lower())
 
     def test_free_only_deadline(self):
         from app.agent.limits import AgentLimits
