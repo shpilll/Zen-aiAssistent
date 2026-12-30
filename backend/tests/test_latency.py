@@ -37,12 +37,15 @@ class LatencyTests(unittest.IsolatedAsyncioTestCase):
         batches = [[update(1, 1000)], [update(2, 1002), update(3, 1005)], asyncio.CancelledError]
         bot = SimpleNamespace(id=33, get_updates=AsyncMock(side_effect=batches))
         with TemporaryDirectory() as tmp:
-            runner = TelegramRunner(bot, Ingress(OwnerIdentity(7, 7), Store(Path(tmp) / 'db'), None), voice=None)
-            runner._handler = AsyncMock(return_value=None)
+            backend = SimpleNamespace(read=AsyncMock(return_value=httpx.Response(200, json=[])))
+            runner = TelegramRunner(bot, Ingress(OwnerIdentity(7, 7), Store(Path(tmp) / 'db'), backend), voice=None)
+            runner.send = AsyncMock()
             with patch('app.telegram.runner.time', side_effect=[1000.5, 1012.5]), \
                     patch.object(latency, 'monotonic_ns', return_value=123), \
                     self.assertLogs('app.latency', 'INFO') as logs, self.assertRaises(asyncio.CancelledError):
                 await runner.poll()
+            self.assertEqual(backend.read.await_count, 3)
+            self.assertEqual(runner.send.await_count, 3)
         rows = [json.loads(r.getMessage().removeprefix('LIFEOS_LATENCY ')) for r in logs.records]
         self.assertEqual([r['pre_poll_age_ms'] for r in rows], [500, 10500, 7500])
         self.assertEqual([(r['total_ms'], r['queue_ms']) for r in rows], [(0, 0)] * 3)
