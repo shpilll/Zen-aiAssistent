@@ -144,7 +144,8 @@ finally:
         self.assertEqual(self.ask("Discuss a hypothetical lesson", "conversation")["status"], "answer")
         self.provider(calls(prepare(WORK)))
         self.assertEqual(self.ask("How much time did I study?", "query")["status"], "error")
-        self.provider(calls(("search_knowledge", {"question": "Synthetic algebra"})), calls(prepare(WORK)))
+        self.provider(calls(("discover_tools", {"names": ["search_knowledge"]})),
+                      calls(("search_knowledge", {"question": "Synthetic algebra"})), calls(prepare(WORK)))
         self.assertEqual(self.ask("Find the saved algebra material", "auto")["error"]["code"],
                          "preview_blocked_by_retrieval")
         self.command(WORK, origin="owner_http", expected=422)
