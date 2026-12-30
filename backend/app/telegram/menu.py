@@ -800,17 +800,19 @@ class Menu:
         with latency.span('render'):
             answer = data.get('answer') or ''
             question = (data.get('clarification') or {}).get('message') or data.get('question')
-            # Some providers ask the single question as a plain answer instead of calling the tool.
-            if (data['status'] == 'answer' and len(answer) <= 180 and answer.endswith('?')
-                    and re.fullmatch(r'[^.!\n?]+\?', answer)):
-                question = answer
+            # Plain clarifications can include a summary, dates with dots and multiple questions.
+            if data['status'] == 'answer' and 0 < len(answer.strip()) <= 500 and answer.rstrip().endswith('?'):
+                question = answer.strip()
         if data['status'] == 'clarification' or question:
             latency.mark('clarification')
             question = question or 'Какую задачу, дату или действие вы имели в виду?'
             self._clear(session)
             group = uuid4().hex if voice else None
             original = f"{scope['request']}\nУточнение владельца: {text}" if scope else text
-            state.set('clarification', {'request': original[-2000:], 'question': question[:500]}, group)
+            # Keep both the initial intent and recent replies within the API continuation limit.
+            if len(original) > 2000:
+                original = original[:1000] + ' … ' + original[-997:]
+            state.set('clarification', {'request': original, 'question': question[:500]}, group)
             with latency.span('render'):
                 reply = limit_text(prefix + question)
             if voice:

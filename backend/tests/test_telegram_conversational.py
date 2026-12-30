@@ -385,6 +385,34 @@ class ConversationalMenuTests(unittest.IsolatedAsyncioTestCase):
         self.api.assistant.assert_not_called()
         self.session.execute.assert_not_awaited()
 
+    async def test_multiple_voice_questions_keep_the_original_request_until_preview(self):
+        request = 'Завтра надо отнести книги, внеси это в список дел'
+        question = 'Запланировать «Отнести книги» на 29.12.2026? Нужно выбрать время или проект?'
+        reply = 'Без дополнительных деталей'
+        action = {'operation': 'create_task', 'data': {'title': 'Отнести книги', 'due_date': '2026-12-29'}}
+        self.api.assistant.side_effect = [
+            httpx.Response(200, json={'status': 'answer', 'answer': question}),
+            httpx.Response(200, json={'status': 'preview', 'preview': {'actions': [action]}}),
+        ]
+        await self.menu.converse(request, self.session, voice=True)
+        self.assertEqual(self.menu.interaction.kind, 'clarification')
+        await self.menu.converse(reply, self.session, voice=True)
+        self.api.assistant.assert_awaited_with(reply, mode='auto',
+                                              continuation={'request': request, 'question': question})
+        self.assertEqual(self.action(), action)
+        self.session.execute.assert_not_awaited()
+
+    async def test_long_clarification_chain_keeps_first_intent(self):
+        original = 'Создай задачу по проекту Альфа'
+        self.menu.interaction.set('clarification', {'request': original + ' ' + 'о' * 1940, 'question': 'Когда?'})
+        self.api.assistant.return_value = httpx.Response(200, json={'status': 'clarification',
+            'clarification': {'message': 'Какой проект?'}})
+        await self.menu.text('Завтра ' + 'а' * 100, self.session)
+        context = self.menu.interaction.data['request']
+        self.assertTrue(context.startswith(original))
+        self.assertLessEqual(len(context), 2000)
+        self.assertIn('Завтра', context)
+
     async def test_model_clarification_keeps_one_prior_turn_and_quotes_voice(self):
         self.api.assistant.side_effect = [
             httpx.Response(200, json={'status': 'clarification',

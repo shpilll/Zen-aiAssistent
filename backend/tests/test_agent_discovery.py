@@ -33,6 +33,17 @@ class DiscoveryTests(unittest.TestCase):
         return {entry["function"]["name"]: entry["function"]["parameters"]
                 for entry in self.model.requests[index][1]}
 
+    def test_date_only_task_needs_no_optional_details(self):
+        action = {"operation": "create_task", "data": {"title": "Return books", "due_date": "2027-01-03"}}
+        with patch("app.agent.preview._core") as review:
+            result = self.turn(batch(call("prepare_command", json.dumps({"actions": [action]}))))
+        review.assert_called_once()
+        self.assertEqual(result["preview"]["actions"], [action])
+        self.assertEqual(len(self.model.requests), 1)
+        system = self.model.requests[0][0][0]["content"]
+        self.assertIn("due_date", system)
+        self.assertIn("optional", system)
+
     def test_scoped_expansion_and_terminal_preview(self):
         result = self.turn(batch(discover("get_memory", "save_note")), batch(PREVIEW))
         self.assertEqual(result["status"], "preview", result)

@@ -101,7 +101,15 @@ def assistant_events(prompt, caller, engine, embeddings, history=(), *, mode, co
                        f"The current local timestamp is {local.isoformat(timespec='seconds')}." + _LOCAL_TIME)
         tools = read_registry(engine, embeddings, context, clean, instant)
         if clarify and mode == AssistantMode.AUTO:
-            system += " Use ask_clarification when a needed detail is unclear. Stop and wait for the owner."
+            system += (
+                " For a requested task with a clear title, call prepare_command with create_task immediately."
+                " A day alone sets due_date, never invent due_at. Omit unspecified optional fields"
+                " (time, priority, project, category, links) to use defaults. Never ask for them or for"
+                " confirmation before preview. Use ask_clarification only for missing required details"
+                " or real ambiguity such as an unclear stated hour. Then wait for the owner."
+                " On a clarification reply keep the original intent and all unchanged owner-provided"
+                " details. Declining extras keeps the task and its date."
+            )
             tools["ask_clarification"] = Tool(
                 "Ask one specific question in the owner's language before proceeding. No changes are made.",
                 ClarificationQuestion, _ask_clarification,
