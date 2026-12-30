@@ -3,7 +3,9 @@ import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -49,6 +51,119 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
     def update(self, update_id, **kwargs):
         return self.Update(**{"update_id": update_id, "user_id": 13, "chat_id": 19,
                               "chat_type": "private", **kwargs})
+
+    def raw(self, uid, text, **fields):
+        message = SimpleNamespace(from_user=SimpleNamespace(id=13), chat=SimpleNamespace(id=19, type="private"),
+                                  message_id=uid, text=text, voice=None)
+        vars(message).update(fields)
+        return SimpleNamespace(update_id=uid, message=message, callback_query=None)
+
+    def test_only_exact_plain_reads_are_independent(self):
+        from app.telegram.runner import independent_read
+
+        for text in ("/tasks", "/stats", "/stats day", "/stats week", "/stats month"):
+            self.assertTrue(independent_read(self.raw(1, text)))
+        for text in ("/tasks ", "/tasks@bot", "/stats  day", "/stats year", "/help", "/menu", "Задачи", None):
+            self.assertFalse(independent_read(self.raw(1, text)))
+        for fields in (dict(voice=object()), dict(forward_origin=object()), dict(forward_date=1)):
+            self.assertFalse(independent_read(self.raw(1, "/tasks", **fields)))
+        raw = self.raw(1, "/tasks")
+        raw.callback_query = object()
+        self.assertFalse(independent_read(raw))
+
+    async def test_reads_during_serial_handler_share_claim_and_preserve_interaction(self):
+        from app.telegram.runner import TelegramRunner
+
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(session):
+            started.set()
+            await release.wait()
+
+        self.client.read = AsyncMock(side_effect=[httpx.Response(200, json=[]), httpx.Response(200, json={})])
+        runner = TelegramRunner(SimpleNamespace(id=33), self.ingress, voice=None)
+        runner.send = AsyncMock()
+        serial = asyncio.create_task(self.ingress.handle(self.update(1, message_id=1), hold))
+        await started.wait()
+        try:
+            await asyncio.wait_for(runner.handle(self.raw(1, "/tasks")), 1)
+            await runner.handle(self.raw(2, "/tasks", from_user=SimpleNamespace(id=99)))
+            self.client.read.assert_not_awaited()
+            for uid, text, kind in ((2, "/tasks", "preview"), (3, "/stats week", "clarification")):
+                runner.interaction.set(kind, {"id": 8}, "card")
+                before = vars(runner.interaction).copy()
+                await asyncio.wait_for(runner.handle(self.raw(uid, text)), 1)
+                self.assertEqual(vars(runner.interaction), before)
+            self.assertEqual(runner.send.await_count, 2)
+            self.client.read.assert_awaited_with("/api/analytics", params={"period": "week"})
+        finally:
+            release.set()
+            await serial
+
+    async def test_active_read_excludes_other_handlers_and_releases_on_cancel(self):
+        from app.telegram.runner import TelegramRunner
+
+        started = asyncio.Event()
+
+        async def hold(*args, **kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+        runner = TelegramRunner(SimpleNamespace(id=33), self.ingress, voice=None)
+        runner.send = AsyncMock()
+        self.client.read = AsyncMock(side_effect=hold)
+        raw = self.raw(1, "/tasks")
+        active = asyncio.create_task(runner.handle(raw))
+        await asyncio.wait_for(started.wait(), 1)
+        try:
+            await asyncio.wait_for(runner.handle(raw), 1)
+            outcome = await asyncio.wait_for(self.ingress.handle(self.update(1, message_id=1), self.fail), 1)
+            self.assertEqual(outcome.status, "duplicate")
+            self.client.read.assert_awaited_once()
+        finally:
+            active.cancel()
+            await asyncio.gather(active, return_exceptions=True)
+        self.client.read = AsyncMock(return_value=httpx.Response(200, json=[]))
+        await runner.handle(raw)
+        runner.send.assert_awaited_once()
+
+    async def test_restart_retries_interrupted_assistant_but_skips_finished_read(self):
+        from app.telegram.runner import TelegramRunner
+
+        started = asyncio.Event()
+
+        async def hold(*args, **kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+        self.client.assistant = AsyncMock(side_effect=hold)
+        self.client.read = AsyncMock(return_value=httpx.Response(200, json=[]))
+        runner = TelegramRunner(SimpleNamespace(id=33), self.ingress, voice=None)
+        runner.send = AsyncMock()
+        chat = self.raw(1, "private synthetic question")
+        read = self.raw(2, "/tasks")
+        active = asyncio.create_task(runner.handle(chat))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            await asyncio.wait_for(runner.handle(read), 1)
+            runner.send.assert_awaited_once()
+        finally:
+            active.cancel()
+            await asyncio.gather(active, return_exceptions=True)
+
+        self.client.assistant = AsyncMock(return_value=httpx.Response(200, json={
+            "status": "answer", "answer": "synthetic reply",
+        }))
+        restarted = TelegramRunner(runner.bot, self.open_ingress(), voice=None)
+        restarted.send = AsyncMock()
+        await restarted.handle(chat)
+        duplicate = await restarted.ingress.handle_read(self.update(2, message_id=2), "/tasks", restarted.send)
+        self.assertEqual(duplicate.status, "duplicate")
+        self.client.read.assert_awaited_once()
+        self.client.assistant.assert_awaited_once()
+        restarted.send.assert_awaited_once()
+        for content in (chat.message.text, read.message.text, "synthetic reply"):
+            self.assertNotIn(content.encode(), self.path.read_bytes())
 
     async def test_old_receipts_claim_once_and_replay_saved_intent_first(self):
         from app.telegram.client import BackendUnavailable

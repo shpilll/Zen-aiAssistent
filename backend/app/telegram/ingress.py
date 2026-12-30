@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import json
 import re
@@ -18,6 +19,7 @@ from app.telegram.state import Store
 from app.voice_settings import VoiceConfig
 
 
+READ_COMMANDS = frozenset({"/tasks", "/stats", "/stats day", "/stats week", "/stats month"})
 _MAX_ID = (1 << 52) - 1
 _MAX_INTENT_BYTES = 32 * 1024
 _STRONG_TAG = re.compile(r'"[0-9a-f]{64}"')
@@ -185,17 +187,11 @@ class Outcome:
     command_actions: tuple[dict, ...] = field(default=(), repr=False)
 
 
-class Session:
-    """Expose the owner API during one authorized, serialized handler invocation."""
+class ReadSession:
+    """Expose only GET during an authorized read."""
 
-    def __init__(
-        self, store: Store, backend: BackendClient, key: tuple[int, int, int], *, ui_receipt: str | None = None,
-    ):
-        self._store = store
+    def __init__(self, backend: BackendClient):
         self._backend = backend
-        self._key = key
-        self._ui_receipt = ui_receipt
-        self._command_actions: tuple[dict, ...] = ()
         self._active = True
 
     def _require_active(self):
@@ -210,6 +206,19 @@ class Session:
     async def read(self, path: str, *, params=None):
         self._require_active()
         return await self._backend.read(path, params=params)
+
+
+class Session(ReadSession):
+    """Expose the owner API during one authorized, serialized handler invocation."""
+
+    def __init__(
+        self, store: Store, backend: BackendClient, key: tuple[int, int, int], *, ui_receipt: str | None = None,
+    ):
+        super().__init__(backend)
+        self._store = store
+        self._key = key
+        self._ui_receipt = ui_receipt
+        self._command_actions: tuple[dict, ...] = ()
 
     async def assistant(self, message: str, *, mode: str, continuation: dict[str, str] | None = None):
         self._require_active()
@@ -265,31 +274,72 @@ class Ingress:
         self._store = store
         self._backend = backend
         self._lock = asyncio.Lock()
+        self._active: set[tuple[int, int, int]] = set()
+
+    def accepts(self, update: Update) -> bool:
+        return self._identity.accepts(update)
+
+    async def handle_read(self, update: Update, command: str, send: Callable) -> Outcome:
+        if update.is_callback or command not in READ_COMMANDS:
+            return Outcome("stale")
+        return await self._handle(update, None, None, read=(command, send))
 
     async def handle(
         self, update: Update, handler: Handler | None = None, *, ui_handler: UiHandler | None = None,
     ) -> Outcome:
-        if not self._identity.accepts(update):
+        return await self._handle(update, handler, ui_handler)
+
+    async def _handle(self, update, handler, ui_handler, *, read=None) -> Outcome:
+        if not self.accepts(update):
             return Outcome("unauthorized")
         callback = update.callback_data
         if update.is_callback and (type(callback) is not str or not _TOKEN.fullmatch(callback)):
             return Outcome("stale")
         key = (self._identity.user_id, self._identity.chat_id, update.update_id)
-        async with self._lock:
-            acquired = latency.monotonic_ns()
-            status, intent, last_attempt = self._store.begin(key, message_id=update.message_id, callback=callback)
-            if status != "pending":
-                return Outcome(status)
-            latency.admit(acquired)
-            try:
-                outcome = await self._dispatch(key, intent, handler, ui_handler)
-            except BackendUnavailable:
-                if not last_attempt:
-                    raise
+        # Claim before any await. SQLite pending receipts alone also allow restart retries.
+        if key in self._active:
+            return Outcome("duplicate")
+        self._active.add(key)
+        try:
+            async with self._lock if read is None else nullcontext():
+                acquired = latency.monotonic_ns()
+                status, intent, last_attempt = self._store.begin(key, message_id=update.message_id, callback=callback)
+                if status != "pending":
+                    return Outcome(status)
+                latency.admit(acquired)
+                try:
+                    if read is None:
+                        outcome = await self._dispatch(key, intent, handler, ui_handler)
+                    elif intent is not None:
+                        # A persisted write takes precedence even if the redelivered text differs.
+                        async with self._lock:
+                            outcome = await self._dispatch(key, intent, None, None)
+                    else:
+                        outcome = await self._read(*read)
+                except BackendUnavailable:
+                    if not last_attempt:
+                        raise
+                    outcome = Outcome("uncertain")
                 self._store.finish(key)
-                return Outcome("uncertain")
-            self._store.finish(key)
-            return outcome
+                return outcome
+        finally:
+            self._active.remove(key)
+
+    async def _read(self, command, send) -> Outcome:
+        from app.telegram.menu import Menu, MenuInputError
+
+        menu = Menu(send, None)
+        session = ReadSession(self._backend)
+        try:
+            name, _, period = command.partition(" ")
+            handler = {"/tasks": menu.tasks, "/stats": menu.stats}[name]
+            await handler(session, period)
+        except MenuInputError as error:
+            latency.mark("error")
+            await send(str(error))
+        finally:
+            session._active = False
+        return Outcome("handled")
 
     async def _dispatch(
         self, key, intent: str | None, handler: Handler | None, ui_handler: UiHandler | None,

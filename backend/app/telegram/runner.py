@@ -12,7 +12,7 @@ from time import time
 from app import latency
 from app.telegram.client import BackendClient, BackendUnavailable
 from app.telegram.conversation import Interaction
-from app.telegram.ingress import Ingress, OwnerIdentity, Update
+from app.telegram.ingress import Ingress, OwnerIdentity, READ_COMMANDS, Update
 from app.telegram.menu import MENU_LABELS, Menu, MenuInputError, limit_text
 from app.telegram.state import Store, StoreFull
 from app.telegram.voice import VoiceError, VoiceInput, VoiceProcessor
@@ -83,6 +83,17 @@ def update_envelope(raw, *, bot_id: int) -> Update:
         callback_query=callback is not None,
         callback_bot_message=callback is not None and getattr(message, 'date', None) not in (0, None)
         and getattr(getattr(message, 'from_user', None), 'id', None) == bot_id,
+    )
+
+
+def independent_read(raw) -> bool:
+    message = getattr(raw, 'message', None)
+    return (
+        getattr(raw, 'callback_query', None) is None
+        and getattr(message, 'text', None) in READ_COMMANDS
+        and all(getattr(message, field, None) is None for field in (
+            'voice', 'forward_origin', 'forward_date', 'forward_from', 'forward_from_chat', 'forward_sender_name',
+        ))
     )
 
 
@@ -243,6 +254,8 @@ class TelegramRunner:
 
         if event.callback_query:
             outcome = await self.ingress.handle(event, ui_handler=handle_button)
+        elif independent_read(raw):
+            outcome = await self.ingress.handle_read(event, raw.message.text, send)
         else:
             outcome = await self.ingress.handle(event, handle_message)
         if outcome.status == 'uncertain':
