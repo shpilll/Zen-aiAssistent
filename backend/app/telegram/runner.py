@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import datetime
 import logging
 import os
@@ -13,7 +14,7 @@ from app import latency
 from app.telegram.client import BackendClient, BackendUnavailable
 from app.telegram.conversation import Interaction
 from app.telegram.ingress import Ingress, OwnerIdentity, READ_COMMANDS, Update
-from app.telegram.menu import MENU_LABELS, Menu, MenuInputError, limit_text
+from app.telegram.menu import MENU_LABELS, Menu, MenuInputError, _MENU_ACTIONS, _MENU_COMMANDS, limit_text
 from app.telegram.state import Store, StoreFull
 from app.telegram.voice import VoiceError, VoiceInput, VoiceProcessor
 from app.telegram.deepgram import DeepgramClient
@@ -95,6 +96,27 @@ def independent_read(raw) -> bool:
             'voice', 'forward_origin', 'forward_date', 'forward_from', 'forward_from_chat', 'forward_sender_name',
         ))
     )
+
+
+def _assistant_turn(raw) -> bool:
+    message = getattr(raw, 'message', None)
+    if message is None or getattr(raw, 'callback_query', None) is not None:
+        return False
+    if getattr(message, 'voice', None) is not None:
+        return True
+    text = (getattr(message, 'text', None) or '').strip()
+    if not text or text in _MENU_ACTIONS or text in _MENU_COMMANDS:
+        return False
+    return not text.startswith('/') or text.startswith('/ai ')
+
+
+@dataclass
+class _Pending:
+    raw: object
+    received_ns: int
+    received_at: float
+    failures: int = 0
+    done: bool = False
 
 
 class TelegramRunner:
@@ -306,35 +328,99 @@ class TelegramRunner:
 
     async def poll(self):
         offset, delay = None, 1
-        failed_update, failures = None, 0
-        while True:
-            try:
-                updates = await telegram_call(lambda: self.bot.get_updates(
-                    offset=offset, timeout=25, limit=20, allowed_updates=['message', 'callback_query'],
-                    request_timeout=35,
+        pending: dict[int, _Pending] = {}
+        running: dict[int, asyncio.Task] = {}
+        fetch = True
+
+        def start(item):
+            uid = item.raw.update_id
+            if uid not in running:
+                running[uid] = asyncio.create_task(self.handle(
+                    item.raw, received_ns=item.received_ns, received_at=item.received_at,
                 ))
-                received_ns = latency.monotonic_ns()
-                received_at = time()
-                self._poll_ready.set()
-                if not updates:
-                    # The successful request has already acknowledged the previous batch.
-                    offset = None
-                for update in updates:
+
+        try:
+            while True:
+                if fetch or not pending:
                     try:
-                        await self.handle(update, received_ns=received_ns, received_at=received_at)
-                    except (TelegramTransient, StoreFull):
-                        if failed_update != update.update_id:
-                            failed_update, failures = update.update_id, 0
-                        failures += 1
-                        if failures < 3:
-                            raise
-                        _LOG.warning('An update exhausted retries in Telegram or adapter storage.')
-                    failed_update, failures = None, 0
-                    offset = update.update_id + 1
-                delay = 1
-            except (BackendUnavailable, TelegramTransient, StoreFull) as error:
-                await asyncio.sleep(max(delay, getattr(error, 'delay', 0)))
-                delay = min(delay * 2, 30)
+                        updates = await telegram_call(lambda: self.bot.get_updates(
+                            offset=offset, timeout=0 if pending else 25, limit=100,
+                            allowed_updates=['message', 'callback_query'], request_timeout=35,
+                        ))
+                    except TelegramTransient as error:
+                        await asyncio.sleep(max(delay, error.delay))
+                        delay = min(delay * 2, 30)
+                        continue
+                    received_ns, received_at = latency.monotonic_ns(), time()
+                    self._poll_ready.set()
+                    if not updates and not pending:
+                        offset, delay = None, 1
+                        continue
+                    for raw in updates:
+                        if len(pending) == 100:
+                            break
+                        if offset is None or raw.update_id >= offset:
+                            pending.setdefault(raw.update_id, _Pending(raw, received_ns, received_at))
+                    if not pending:
+                        await asyncio.sleep(0.4)
+                        continue
+                    fetch = False
+
+                # Only reads may pass an earlier turn. Stop scanning at any
+                # potential write, even if it hasn't started yet.
+                start(next(iter(pending.values())))
+                timeout = None
+                for item in pending.values():
+                    if item.done:
+                        continue
+                    if independent_read(item.raw):
+                        start(item)
+                        break
+                    if not _assistant_turn(item.raw):
+                        break
+                else:
+                    # Telegram repeats the unacknowledged prefix. Only ask
+                    # for new arrivals when there is space beyond that prefix.
+                    if len(pending) < 100:
+                        timeout = 0.4
+
+                finished, _ = await asyncio.wait(
+                    running.values(), timeout=timeout, return_when=asyncio.FIRST_COMPLETED,
+                )
+                fetch = not finished
+                retry = None
+                for uid, task in list(running.items()):
+                    if task not in finished:
+                        continue
+                    del running[uid]
+                    item = pending[uid]
+                    try:
+                        task.result()
+                    except (BackendUnavailable, TelegramTransient, StoreFull) as error:
+                        if isinstance(error, TelegramTransient):
+                            item.failures += 1
+                        if item.failures < 3:
+                            retry = max(retry or delay, getattr(error, 'delay', 0))
+                            continue
+                        _LOG.warning('An update exhausted Telegram delivery retries.')
+                    item.done = True
+
+                while pending:
+                    uid = next(iter(pending))
+                    if not pending[uid].done:
+                        break
+                    del pending[uid]
+                    offset = uid + 1
+                if retry is not None:
+                    await asyncio.sleep(retry)
+                    delay = min(delay * 2, 30)
+                    fetch = True
+                elif finished:
+                    delay = 1
+        finally:
+            for task in running.values():
+                task.cancel()
+            await asyncio.gather(*running.values(), return_exceptions=True)
 
     async def deliver(self, notifications):
         await self._poll_ready.wait()
