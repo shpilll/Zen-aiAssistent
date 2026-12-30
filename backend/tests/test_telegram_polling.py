@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from app.telegram.runner import TelegramRunner
+from app.telegram.runner import TelegramRunner, TelegramTransient
 from app.telegram.state import StoreFull
 
 
@@ -113,3 +113,29 @@ class PollingTests(unittest.IsolatedAsyncioTestCase):
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+    async def test_transient_read_retry_keeps_completed_turn_acknowledged(self):
+        batch = [update(3, 'hello'), update(7, '/tasks'), update(12, '/add SQL')]
+        offsets, ids = [], []
+        turn_done = asyncio.Event()
+
+        async def fetch(*, offset, **kwargs):
+            offsets.append(offset)
+            if len(offsets) == 3:
+                raise asyncio.CancelledError
+            return batch
+
+        async def handle(raw, **kwargs):
+            ids.append(raw.update_id)
+            if raw.update_id == 3:
+                turn_done.set()
+            if raw.update_id == 7 and ids.count(7) == 1:
+                await turn_done.wait()
+                raise TelegramTransient()
+
+        runner = TelegramRunner(SimpleNamespace(get_updates=fetch), None, voice=None)
+        runner.handle = handle
+        with patch('asyncio.sleep', new_callable=AsyncMock), self.assertRaises(asyncio.CancelledError):
+            await runner.poll()
+        self.assertEqual(ids, [3, 7, 7, 12])
+        self.assertEqual(offsets, [None, 4, 13])
