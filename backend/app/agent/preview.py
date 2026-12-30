@@ -1,9 +1,10 @@
 """Verify exact structured action previews against live, read-only state."""
 
-from typing import Annotated
+from functools import lru_cache
+from typing import Annotated, Union, get_args, get_origin
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,36 @@ class PrepareCommand(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     actions: Annotated[tuple[CommandAction, ...], Field(min_length=1, max_length=8)]
+
+
+def _action_types(annotation):
+    # CommandAction nests the direct and proposal discriminated unions.
+    if get_origin(annotation) is Annotated:
+        yield from _action_types(get_args(annotation)[0])
+    elif get_args(annotation):
+        for member in get_args(annotation):
+            yield from _action_types(member)
+    else:
+        yield annotation
+
+
+_ACTION_TYPES = {
+    get_args(model.model_fields["operation"].annotation)[0]: model
+    for model in _action_types(CommandAction)
+}
+PREVIEW_OPERATIONS = frozenset(_ACTION_TYPES)
+
+
+@lru_cache(maxsize=32)
+def _arguments(operations: frozenset[str]):
+    if not operations or not operations <= PREVIEW_OPERATIONS:
+        raise ValueError("Select known preview operations")
+    models = tuple(model for name, model in _ACTION_TYPES.items() if name in operations)
+    action = models[0] if len(models) == 1 else Annotated[Union[models], Field(discriminator="operation")]
+    return create_model(
+        "RestrictedPrepareCommand", __base__=PrepareCommand,
+        actions=(tuple[action, ...], Field(min_length=1, max_length=8)),
+    )
 
 
 _CORE_OPERATIONS = {
@@ -127,8 +158,11 @@ def _memory(db, context, action):
     _links(db, values, (("category_id", Category), ("project_id", Project)))
 
 
-def preview_tool(engine, context, now):
+def preview_tool(engine, context, now, *, operations: frozenset[str] | None = None):
+    arguments = PrepareCommand if operations is None else _arguments(operations)
+
     def execute(args, *, budget):
+        args = arguments.model_validate(args)
         with Session(engine, autoflush=False) as db:
             acquire_core_lock(db)
             for action in args.actions:
@@ -152,5 +186,5 @@ def preview_tool(engine, context, now):
     return Tool(
         "Prepare exact proposed actions for the owner to review. Supply existing IDs and current strong ETags. "
         "Preparing actions applies no changes. Retrieve exact targets first. Clarify any ambiguous instruction.",
-        PrepareCommand, execute,
+        arguments, execute,
     )
