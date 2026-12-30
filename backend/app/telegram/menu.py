@@ -393,10 +393,12 @@ class Menu:
             return await self._due_prompt(session)
         day, zone = await self._local_day(session)
         try:
-            changes = deadline(text, day, zone, pending_day=self.interaction.pending_day, voice=voice)
+            changes = deadline(text, day, zone, pending_day=self.interaction.pending_day,
+                               pending_clock=self.interaction.pending_clock, voice=voice)
         except ValueError as error:
             if isinstance(error, AmbiguousHour):
                 self.interaction.pending_day = error.day
+                self.interaction.pending_clock = error.clock
             latency.mark('clarification')
             prefix = f'Распознано: «{safe(transcript or text)}».\n' if voice else ''
             return await self.send(prefix + str(error), menu=True)
@@ -423,6 +425,7 @@ class Menu:
     async def _revise(self, session, text, *, voice=False):
         source = self.interaction.data
         pending_day = self.interaction.pending_day
+        pending_clock = self.interaction.pending_clock
         actions = source['actions']
         self._clear(session)
         if len(actions) != 1 or actions[0]['operation'] not in {'create_task', 'update_task'}:
@@ -439,10 +442,13 @@ class Menu:
         if text.casefold() != 'без срока':
             day, zone = await self._local_day(session)
             try:
+                old_clock = datetime.fromisoformat(old).astimezone(zone or UTC).time() if old and len(old) > 10 else None
                 changes = deadline(text, day, zone, existing_day=local_date(old, zone) if old else None,
-                                   pending_day=pending_day, voice=voice)
+                                   existing_clock=old_clock, pending_day=pending_day,
+                                   pending_clock=pending_clock, voice=voice)
             except ValueError as error:
                 self.interaction.pending_day = error.day if isinstance(error, AmbiguousHour) else pending_day
+                self.interaction.pending_clock = error.clock if isinstance(error, AmbiguousHour) else pending_clock
                 latency.mark('clarification')
                 prefix = f'Распознано: «{safe(text)}».\n' if voice else ''
                 return await self.send(prefix + str(error), menu=True)

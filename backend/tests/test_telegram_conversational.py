@@ -9,6 +9,7 @@ import httpx
 
 from app import latency
 from app.telegram.menu import Menu
+from app.telegram.ingress import UiAction
 from app.telegram.conversation import deadline
 from app.telegram.presentation import show_date
 
@@ -25,6 +26,38 @@ class ConversationalMenuTests(unittest.IsolatedAsyncioTestCase):
 
     def action(self):
         return json.loads(self.session.issue.call_args.args[0]._encoded)['body']['actions'][0]
+
+    async def test_period_reply_preserves_offered_minutes_and_date(self):
+        self.menu.clock = lambda: datetime(2026, 12, 30, 12, tzinfo=UTC)
+        await self.menu.converse('Создай задачу купить продукты завтра в 7.', self.session, voice=True)
+        self.assertIn('07:00 или 19:00', self.send.await_args.args[0])
+        await self.menu.converse('Вечера.', self.session, voice=True)
+        self.assertEqual(self.action()['data'], {'title': 'купить продукты', 'due_at': '2026-12-31T19:00:00+07:00'})
+        await self.menu.callback(self.session, UiAction('edit_confirmation'))
+        await self.menu.converse('Давай лучше на послезавтра в 8:25', self.session, voice=True)
+        self.assertIn('08:25 или 20:25', self.send.await_args.args[0])
+        await self.menu.text('Утром', self.session)
+        self.assertEqual(self.action()['data'], {'title': 'купить продукты', 'due_at': '2027-01-01T08:25:00+07:00'})
+        self.api.assistant.assert_not_awaited()
+        self.session.execute.assert_not_awaited()
+
+    async def test_date_only_revision_across_new_year(self):
+        self.menu.clock = lambda: datetime(2026, 12, 30, 12, tzinfo=UTC)
+        await self.menu.converse('Создай задачу Проверить билет завтра.', self.session, voice=True)
+        await self.menu.callback(self.session, UiAction('edit_confirmation'))
+        await self.menu.converse('Лучше послезавтра.', self.session, voice=True)
+        self.assertEqual(self.action()['data'], {'title': 'Проверить билет', 'due_date': '2027-01-01'})
+        self.api.assistant.assert_not_awaited()
+        self.session.execute.assert_not_awaited()
+
+    async def test_revision_keeps_prior_local_clock_but_never_guesses_one(self):
+        self.menu.clock = lambda: datetime(2026, 12, 30, 12, tzinfo=UTC)
+        await self.menu.text('Создай задачу Билет завтра в 19:35', self.session)
+        await self.menu.callback(self.session, UiAction('edit_confirmation'))
+        await self.menu.text('Тогда на 1 января', self.session)
+        self.assertEqual(self.action()['data'], {'title': 'Билет', 'due_at': '2027-01-01T19:35:00+07:00'})
+        with self.assertRaises(ValueError):
+            deadline('Вечером', date(2026, 12, 30), UTC, pending_day=date(2026, 12, 31))
 
     async def test_unambiguous_local_route(self):
         self.api.assistant.return_value = httpx.Response(200, json={'status': 'answer', 'answer': 'Ответ'})
