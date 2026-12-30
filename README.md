@@ -57,6 +57,8 @@ Open [Swagger](http://127.0.0.1:8000/docs) with username `owner` and the owner t
 
 ### Telegram, models, and voice
 
+While the assistant is thinking, send `/tasks` or `/stats week` to read current data without resetting the conversation. A preceding change may need to finish first. [Command order and restart behavior](docs/lifeos/phase7.md#independent-reads-and-update-order)
+
 - Create a bot with BotFather. Enter `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`, and `TELEGRAM_CHAT_ID`, then add `-Telegram` to the launch command. Send `/start` in the allowed private chat. [Telegram setup](docs/lifeos/phase7.md#set-up-the-bot)
 - Use the persistent menu for today, tasks, task creation and the calendar. You can also type or speak a request in Russian and review the proposed action before applying it. [Telegram workflows](docs/lifeos/phase7.md#use-lifeos-from-telegram)
 - Add `OPENROUTER_API_KEY` for inference and use a compatible `:free` embedding model. Set `OPENROUTER_CHAT_MODEL` in the deployment env file and rerun the launcher’s Start command to apply changes. Allowed values are [openrouter/free](https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground) (default), `prime-intellect/intellect-4:free`, `z-ai/glm-5.3:free`, `liquid/lfm-3-1.7b:free`, `particle-ai/particle-1:free`, `nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-lightning:free`, `google/gemma-4-26b-a4b-it:free` and `recursive/flint-v1.1:free`.

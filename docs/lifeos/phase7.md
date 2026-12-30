@@ -10,6 +10,14 @@ The optional bot calls the existing authenticated LifeOS API. It uses long polli
 
 The bot verifies the numeric sender and private chat on messages and button presses. The named `telegram_state` volume retains bounded update receipts and short-lived button state across restarts. Keep it with the deployment. Confirmation buttons belong to their original bot message, use the reviewed action or proposal version, and expire after ten minutes. Manual plan activation and other sensitive operations use the existing owner decision workflow. An action with an unconfirmed result can be retried up to three attempts across restarts. After that, the bot asks the owner to check current data and continues with subsequent updates.
 
+## Independent reads and update order
+
+Send exactly `/tasks`, `/stats`, `/stats day`, `/stats week` or `/stats month` as a standalone text message. One of these reads can finish during voice recognition or a model response. It reads committed data without changing a draft or consuming a clarification. An earlier potential write blocks later reads. Buttons, forwarded commands, dialogue and edits stay on the ordered path. Even `/help` and `/menu` reset interaction state.
+
+One poller holds up to 100 updates in memory. At most one ordered handler and one independent read run at once. While waiting on an assistant turn with room in the window, the poller checks for later arrivals after 400 ms. A full window or a pending write can delay later commands. The [Telegram offset](https://core.telegram.org/bots/api#getupdates) advances only over the completed prefix, including when IDs have gaps. Pending worker tasks are cancelled and awaited on shutdown. A full receipt store blocks acknowledgement until capacity returns.
+
+The existing SQLite receipts suppress replay of completed updates. A recorded write uses its original request ID on retry. Telegram may redeliver unacknowledged updates. This does not guarantee delivery of a reply interrupted in transit. An in-memory clarification can expire or be lost on restart. The existing voice replay limit still applies. Ordinary message bodies are not added to durable storage.
+
 ## Use LifeOS from Telegram
 
 The persistent Russian menu opens **Сегодня**, **Задачи**, **Добавить задачу**, and **Календарь**. **Разделы** contains approvals, timers, analytics, learning, reports and notifications. Use the task list to open, edit or complete a task. The task wizard accepts a title followed by a date and optional time, or **Без срока**. These paths work without a model key.
