@@ -66,3 +66,51 @@ Try short and polite long voice task requests with an explicit hour, inspect the
 Code `3fdee17` on dev passed 530 no-key tests on fresh Compose project `lifeos-c1-full-2912` with PostgreSQL and 114 focused tests in the Telegram image. Independent review caught conflicting clocks, negation, competing days and a second imperative. Regression tests and focused re-review passed after fixes. Streaming tests cover truncated arguments, late tool frames, cancellation before execution and a credential split across deltas. Both synthetic projects were taken down.
 
 The tested images started on lifeos-local with the same database container and Telegram state volume. Ready and authenticated task reads passed. Voice enabled, one poller, no restart or startup error markers. Active settings are openrouter/free, 45 seconds and zero retries. No backup, schema change or publication of 8.5c-1. Awaiting personal Telegram acceptance.
+
+## 30 December follow-up · local discovery
+
+Five owner voice turns on the previous build took 3.29–34.60 s. The LLM stage accounted for about 88% of combined processing time. No transcripts were retained. Owner feedback confirmed natural speech understanding but identified unstable response times.
+
+On the isolated benchmark database we replayed the same Russian explanation, exact task, ambiguous time and empty task list (cases 0–3). These are text inputs after speech recognition. Each run used the same frozen clock, tool definitions within each variant, 25 s deadline, up to three generations and zero retries. The runner compared first request bodies excluding model. The real OpenRouter requests used synthetic inputs only. Scores require the expected outcome and Russian markers. A correct-looking free-text reply instead of a required structured clarification does not pass.
+
+### Isolating prepare_command
+
+The complete typed union advertises 36 operations in 36,419 bytes. Using only the original create_task type initially took 1,907 bytes. With all read tools unchanged this cut the catalog from 48,208 to 13,696 bytes. The intermediate variant was benchmarked without discovery on cases 0 and 1 only.
+
+| Route and case | First POST input tokens before → restricted | Full turn seconds before → restricted | Outcome |
+| --- | ---: | ---: | --- |
+| Router explanation | 19,064 → 4,992 | 2.770 → 8.731 | Both passed |
+| Router task | 19,077 → 6,346 | 3.574 → 6.581 | Both passed |
+| Particle explanation | 17,090 → 4,992 | 4.075 → 12.095 | Passed → unnecessary clarification |
+| Particle task | 17,095 → unknown | 6.571 → 0.700 | Passed → HTTP 429 |
+
+The reduction in prompt size is reproducible. These single observations do not establish a latency gain. Router model identity may change between calls.
+
+### Local discovery and free-model comparison
+
+The first AUTO catalog is 5,496 bytes (−88.6%). Exact names load just the selected original action types or read tools. This avoids shipping a whole category when only one action is needed. No classification request, external search service, change to execution permissions or new dependency. See the [API contract](phase4.md#assistant-modes-and-streams).
+
+| Route | Passes | Median / p95 of passing agent turns, s | Reported input / output tokens | Usage coverage | Failures |
+| --- | ---: | ---: | ---: | ---: | --- |
+| openrouter/free | 4/4 | 7.915 / 14.557 | 13,979 / 2,263 | 6/6 | None |
+| nvidia/nemotron-3.5-lightning:free | 3/4 | 4.835 / 15.875 | 7,942 / 854 | 3/4 | Task list timeout |
+| recursive/flint-v1.1:free | 0/4 | — | Unknown | 0/4 | Four timeouts |
+| particle-ai/particle-1:free | 0/1 | — | Unknown | 0/1 | 429 |
+| google/gemma-4-26b-a4b-it:free | 0/1 | — | Unknown | 0/1 | 429 |
+
+All five were listed with tools and zero input/output rates. Candidates stopped on rate limit. Timings include tool execution and any follow-up POSTs. Non-streaming TTFT unavailable. The 25 s timeout applies to the benchmark only. No paid calls. No fixed model met all four criteria. Keep the existing router for personal testing.
+
+| Router scenario | Seconds before → after | First POST input before → after | POSTs before → after | Outcome before → after |
+| --- | ---: | ---: | ---: | --- |
+| Explanation | 2.770 → 2.149 | 19,064 → 2,647 | 1 → 1 | Pass → pass |
+| Task preview | 3.574 → 9.493 | 19,077 → 2,104 | 1 → 1 | Pass → pass |
+| Ambiguous time | 8.643 → 6.336 | 19,061 → 2,418 | 1 → 1 | Plain answer → clarification |
+| Empty list | 14.308 → 14.557 | 15,931 → 2,634 | 2 → 3 | Clarification → answer |
+
+Across all four router turns, including misses, median was 6.109 → 7.915 s and nearest-rank p95 was 14.308 → 14.557 s. Correct-only median/p95 before was 3.172/3.574 s for just two cases. Total reported input fell 89,801 → 13,979 tokens (−84.4%) while output rose 1,642 → 2,263. The task preview alone used 1,575 output tokens on Liquid. The list traversed NVIDIA and Recursive across three POSTs. No proven tail latency or request count improvement. No paired Telegram or voice timing claim. This small screen cannot establish general quality or stability.
+
+The metadata check accepted known names only. Some routed identities are missing. A synthetic no-key request against the isolated API emitted one cycle and zero POSTs without logging the probe text. No private requests were replayed.
+
+### Follow-up checks
+
+Runtime `df201b9` passed independent review and 114 Telegram checks. In a fresh no-key Compose project 537 of 538 tests passed initially. The Phase 5 fixture requested a hidden read directly. After adding the discovery step, all five tests of that module passed on the same isolated PostgreSQL, including unchanged retrieval and no-write assertions. Only the test fixture changed after the build. Repeat the fresh full run before publication. Test containers removed. Local dev started with the same database and Telegram state, one poller, voice enabled, readiness and task reads verified. Awaiting owner testing.

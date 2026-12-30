@@ -26,3 +26,10 @@ LifeOS is a single-owner, backend-first assistant. Each phase has its own accept
 | 10 · Telegram Mini App | Calendar, tasks and analytics on the authenticated API with Telegram `initData` verification. |
 
 The approved 8.x order prioritizes performance ahead of presentation and onboarding. Each 8.5 subphase requires a separate plan, measurements and a dev run for owner testing before proceeding. See [PROJECT_STATE.md](../PROJECT_STATE.md) for the current release baseline and [AGENTS.md](../AGENTS.md) for the development workflow in the original repository checkout.
+
+## Phase 9 research backlog
+
+- Explore weather forecasts by place and date, web search, page reading and parsing, vacancy search, and research across multiple sources.
+- Evaluate read-only tool calling with the existing server validation and authorization. Prefer free APIs with explicit quotas, timeouts and cost limits.
+- Restrict outbound destinations and redirects, block private networks, bound response sizes and treat page content as untrusted data. External instructions cannot authorize actions or memory writes.
+- Cite source URLs and timestamps, check freshness and forecast horizons, deduplicate listings, compare independent sources and disclose conflicts or missing evidence.

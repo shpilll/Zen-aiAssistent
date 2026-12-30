@@ -12,6 +12,10 @@ Authenticate as the owner with a Bearer token or HTTP Basic using the username `
 | `query` | Read registry |
 | `auto`, `command` | Read registry and `prepare_command` |
 
+For `POST /api/agent/run` in `auto`, the first model call exposes `get_tasks`, `get_schedule`, `ask_clarification`, `prepare_command` (create_task only) and `discover_tools`. Other read tools and preview operations are selectable by exact name from the current registry. Discovery must be the only call in its batch. It loads up to eight names for subsequent calls in this turn within the existing time, call and context limits. The trace lists available names. Discovery grants no write permission. Retrieval disables previews for the rest of the turn, including newly requested operations. A validated preview ends the turn immediately. Approval, idempotency and execution contracts remain unchanged. Other modes and archived chat keep their existing catalogs.
+
+Advanced runs emit `LIFEOS_GENERATIONS` with cycle and HTTP counts and up to 64 per-request records. Token usage, TTFT and recognized provider/model metadata are nullable. Non-streaming runs cannot measure TTFT. Size fields are UTF-8 bytes. The event excludes message bodies, tool arguments and results.
+
 The read registry is `get_tasks`, `get_task`, `get_areas`, `get_goals`, `get_projects`, `get_schedule`, `get_availability`, `get_daily_plan`, `get_pending_proposals`, `detect_schedule_conflicts`, `get_memory` and `search_knowledge`. The preview tool checks exact IDs, live strong ETags, plan revision and baseline, linked records and calendar inputs. Unknown or ambiguous targets and incomplete windows require clarification. Resolve title collisions to explicit IDs. Dates are local calendar values. Exact timestamps include UTC offsets. Local date windows use the scheduling IANA timezone and span up to 31 days.
 
 `POST /api/agent/run` returns HTTP 200 with `Cache-Control: no-store`. Explicit modes reject extra body fields with HTTP 422. The result has `status`, ordered completed read traces in `tools` (entries with `name` and `result`) and the field matching the status.
