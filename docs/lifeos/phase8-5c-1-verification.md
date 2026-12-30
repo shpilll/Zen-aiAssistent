@@ -113,4 +113,10 @@ The metadata check accepted known names only. Some routed identities are missing
 
 ### Follow-up checks
 
-Runtime `df201b9` passed independent review and 114 Telegram checks. In a fresh no-key Compose project 537 of 538 tests passed initially. The Phase 5 fixture requested a hidden read directly. After adding the discovery step, all five tests of that module passed on the same isolated PostgreSQL, including unchanged retrieval and no-write assertions. Only the test fixture changed after the build. Repeat the fresh full run before publication. Test containers removed. Local dev started with the same database and Telegram state, one poller, voice enabled, readiness and task reads verified. Awaiting owner testing.
+Runtime `df201b9` passed independent review and 114 Telegram checks. In a fresh no-key Compose project 537 of 538 tests passed initially. The Phase 5 fixture requested a hidden read directly. After adding the discovery step, all five tests of that module passed on the same isolated PostgreSQL, including unchanged retrieval and no-write assertions. Only the test fixture changed after the build. The final run below supersedes this intermediate result. Test containers removed. Local dev started with the same database and Telegram state, one poller, voice enabled, readiness and task reads verified. Owner testing followed on the updated builds.
+
+## Final acceptance · 30 December 2026
+
+The owner accepted 8.5c-1 after the task default and clarification fixes in `e731745` and the contextual deadline corrections in `3103a69`. Tests cover day-only deadlines, short replies to ambiguous hours, preserving minutes, switching intent and December–January revisions. Provider response time remains variable.
+
+The final code at `3103a69` passed all 544 tests via `python -m unittest discover -s tests -q` in the fresh `lifeos-c1-publish-3012` Compose project with PostgreSQL and empty OpenRouter and Deepgram keys. The Telegram image passed 119 focused tests with networking disabled. Temporary containers were taken down. No working database changes, backups or restore drills. The separate seven-day pilot remains pending.

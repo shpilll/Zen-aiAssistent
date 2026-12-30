@@ -2,7 +2,9 @@
 
 LifeOS is a personal planning and knowledge assistant for one owner. It combines tasks, a calendar, learning records, activity tracking, and daily planning. Telegram is the day-to-day interface. FastAPI and its authenticated Swagger reference expose the underlying workflows.
 
-The first stable release, `v1.0.0`, passed live acceptance on Windows with Docker Desktop, Telegram, free OpenRouter, and local Whisper. [Release verification](docs/lifeos/phase8-verification.md)
+Phase 8.5c-1 passed owner acceptance. Voice input uses opt-in Deepgram Nova-3. Telegram AUTO starts with five tools and loads additional typed operations on demand. A task with a clear title can go straight to review. A date without a time stays date-only. Replies to time choices and edits reuse the active draft. [Setup and controls](docs/lifeos/phase7.md) · [Measurements and limitations](docs/lifeos/phase8-5c-1-verification.md)
+
+The first stable release was `v1.0.0`. Its [historical verification](docs/lifeos/phase8-verification.md) describes the earlier voice implementation.
 
 ## What you can do
 

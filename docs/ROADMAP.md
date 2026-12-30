@@ -16,8 +16,8 @@ LifeOS is a single-owner, backend-first assistant. Each phase has its own accept
 | 8.1 · Conversational Telegram | Natural text and voice, temporary clarification, editable confirmation cards, and manual task flows with buttons. The owner voice check precedes the seven-day pilot. See [Phase 8.1 verification](lifeos/phase8-1-verification.md). |
 | 8.2 · Latency diagnostics | Safe timing and typing feedback. See [controlled measurements](lifeos/phase8-2-verification.md#final-verification). |
 | 8.5a · Telegram speech | Opt-in Deepgram Nova-3 with owner settings and private bot credentials on local dev. [Verification](lifeos/phase8-5a-deepgram-verification.md) · [Approved plan](superpowers/plans/2026-12-27-lifeos-phase8-5a-deepgram.md) · [Historical Whisper comparison](lifeos/phase8-5a-verification.md). Performance accepted on 29 December. Published to origin/dev at `d75f0bf`. |
-| 8.5c-1 · LLM latency and reliability | [Local dev awaiting owner testing](lifeos/phase8-5c-1-verification.md) · [Approved plan](superpowers/plans/2026-12-29-lifeos-phase8-5c-1-llm.md). Compare free models, measure tokens and full latency, protect structured actions. |
-| 8.5b · Telegram responsiveness | Keep independent commands responsive during slow requests while preserving conversation order, confirmations and idempotency. |
+| 8.5c-1 · LLM latency and reliability | Owner accepted. Typed local discovery, generation metrics, optional task defaults and contextual deadline edits. Free-provider latency remains variable. [Verification](lifeos/phase8-5c-1-verification.md) · [Approved plan](superpowers/plans/2026-12-29-lifeos-phase8-5c-1-llm.md). |
+| 8.5b · Telegram responsiveness | Next, subject to owner approval. Keep independent commands responsive during slow requests while preserving conversation order, confirmations and idempotency. |
 | 8.5c-2 · Memory and RAG | Reuse configurable short-term context and explicit owner memory with bounded retrieval from PostgreSQL and pgvector. |
 | 8.3 · Telegram presentation | Readable messages, compact actions and accurate confirmation cards. |
 | 8.4a · Personalization | Owner-specific tone and presentation settings. |
