@@ -17,9 +17,9 @@ LifeOS is a single-owner, backend-first assistant. Each phase has its own accept
 | 8.2 · Latency diagnostics | Safe timing and typing feedback. See [controlled measurements](lifeos/phase8-2-verification.md#final-verification). |
 | 8.5a · Telegram speech | Opt-in Deepgram Nova-3 with owner settings and private bot credentials on local dev. [Verification](lifeos/phase8-5a-deepgram-verification.md) · [Approved plan](superpowers/plans/2026-12-27-lifeos-phase8-5a-deepgram.md) · [Historical Whisper comparison](lifeos/phase8-5a-verification.md). Performance accepted on 29 December. Published to origin/dev at `d75f0bf`. |
 | 8.5c-1 · LLM latency and reliability | Owner accepted. Typed local discovery, generation metrics, optional task defaults and contextual deadline edits. Free-provider latency remains variable. [Verification](lifeos/phase8-5c-1-verification.md) · [Approved plan](superpowers/plans/2026-12-29-lifeos-phase8-5c-1-llm.md). |
-| 8.5b · Telegram responsiveness | [Local dev awaiting owner testing](lifeos/phase8-5b-verification.md) · [Approved plan](superpowers/plans/2026-12-30-lifeos-phase8-5b.md). Independent task and statistics reads preserve dialogue, confirmations and write order. |
+| 8.5b · Telegram responsiveness | [Accepted on dev](lifeos/phase8-5b-verification.md) · [Approved plan](superpowers/plans/2026-12-30-lifeos-phase8-5b.md). Independent task and statistics reads preserve dialogue, confirmations and write order. |
 | 8.5c-2 · Memory and RAG | Reuse configurable short-term context and explicit owner memory with bounded retrieval from PostgreSQL and pgvector. |
-| 8.3 · Telegram presentation | Readable messages, compact actions and accurate confirmation cards. |
+| 8.3 · Telegram presentation | Readable messages, compact actions and accurate confirmation cards. Preserve a pending clarification when visiting «Задачи» and returning, including date and time options. Keep cancellation, expiry and new intents explicit. See [reproduction](lifeos/phase8-5b-verification.md#owner-acceptance). |
 | 8.4a · Personalization | Owner-specific tone and presentation settings. |
 | 8.4b · Onboarding and autonomy | First-run setup and scoped autonomy with existing server authorization. |
 | 9 · Controlled research | On-demand or scheduled search with provider budgets, deduplication and explicit memory saves. |

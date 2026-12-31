@@ -27,4 +27,8 @@ Review covered sender and private chat validation, concurrent duplicate claims, 
 
 ## Technical result
 
-Code `8f3224a` passed 553 no-key tests with PostgreSQL on fresh Compose project `lifeos-85b-speed-3012` and 128 focused Telegram image tests. The synthetic project was taken down. The local deployment uses the tested images, unchanged database container and Telegram volume, and one poller. Readiness, authenticated task listing and voice settings passed. Awaiting personal acceptance.
+Code `8f3224a` passed 553 no-key tests with PostgreSQL on fresh Compose project `lifeos-85b-speed-3012` and 128 focused Telegram image tests. The synthetic project was taken down. The local deployment uses the tested images, unchanged database container and Telegram volume, and one poller. Readiness, authenticated task listing and voice settings passed. Owner accepted the phase.
+
+## Owner acceptance
+
+On 31 December 2026 an isolated replay on the checked Telegram image reproduced the distinction. Start a voice task for tomorrow at seven, then send `/tasks` and reply «Вечера». The preview preserved the title and day at 19:00 without a model call or write. Repeating the same initial request and pressing «Задачи» replaced the pending deadline with navigation and cleared both the day and the proposed hour. Track restoration after browsing in Phase 8.3. Until then use `/tasks` during a clarification.
